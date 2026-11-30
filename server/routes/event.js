@@ -13,7 +13,7 @@ router.get('/snapshot', (_req, res) => {
   const event = getEvent();
   const empleados = db
     .prepare(
-      `SELECT e.id, e.nombre, e.elegible, e.atenuado, a.nombre AS area, a.es_sistemas
+      `SELECT e.id, e.nombre, e.direccion, e.elegible, e.atenuado, a.nombre AS area, a.es_sistemas
        FROM empleados e JOIN areas a ON a.id = e.area_id
        ORDER BY e.nombre`
     )
@@ -26,7 +26,7 @@ router.get('/snapshot', (_req, res) => {
   const areas = db.prepare('SELECT id, nombre, es_sistemas FROM areas ORDER BY nombre').all();
   const sorteos = db
     .prepare(
-      `SELECT s.id, s.secuencia, s.creado_en, p.nombre AS premio, a.nombre AS area, e.nombre AS empleado
+      `SELECT s.id, s.secuencia, s.creado_en, p.nombre AS premio, a.nombre AS area, e.nombre AS empleado, e.direccion AS direccion
        FROM sorteos s
        JOIN premios p ON p.id = s.premio_id
        JOIN areas a ON a.id = s.area_id

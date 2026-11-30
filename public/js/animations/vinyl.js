@@ -9,6 +9,7 @@ window.VinylAnim = {
     const n = Math.max(shown.length, 1);
     const colors = ['#FFE5B8', '#912C70', '#481D40', '#F47D20', '#FFC354', '#6b2048', '#c45a20'];
     const paths = [];
+    const covers = [];
     const labels = [];
     const clips = [];
     const chord = Math.max(26, 2 * 126 * Math.sin(Math.PI / n) * 0.72);
@@ -45,6 +46,11 @@ window.VinylAnim = {
       paths.push(
         `<path class="seg${out ? ' is-out' : ''}" data-id="${this._xml(p.id)}" d="${d}" fill="${fill}" stroke="${out ? '#3a3442' : '#241225'}" stroke-width="2" opacity="${opacity}"/>`
       );
+      if (out) {
+        covers.push(
+          `<path class="seg-cover" data-id="${this._xml(p.id)}" d="${d}" fill="#6a6274" stroke="#3a3442" stroke-width="2" opacity="0.96"/>`
+        );
+      }
       const lineH = fitted.size * 1.08;
       const tspans = fitted.lines
         .map(
@@ -66,6 +72,7 @@ window.VinylAnim = {
         <g id="ring-rot">
           ${paths.join('')}
           ${this._prizeTexture('vw')}
+          ${covers.join('')}
           ${labels.join('')}
           ${this._vinylDisc('vw')}
         </g>
@@ -147,6 +154,33 @@ window.VinylAnim = {
       );
     });
     if (onDone) onDone();
+  },
+
+  markSpent(host, prizeId) {
+    const id = CSS.escape(String(prizeId));
+    const gray = '#6a6274';
+    host.querySelectorAll(`.seg[data-id="${id}"]`).forEach((path) => {
+      gsap.killTweensOf(path);
+      path.setAttribute('fill', gray);
+      path.setAttribute('stroke', '#3a3442');
+      path.setAttribute('stroke-width', '2');
+      path.setAttribute('opacity', '0.96');
+      path.removeAttribute('filter');
+      path.classList.add('is-out');
+      if (host.querySelector(`.seg-cover[data-id="${id}"]`)) return;
+      const cover = path.cloneNode(false);
+      cover.setAttribute('class', 'seg-cover');
+      cover.setAttribute('fill', gray);
+      cover.setAttribute('stroke', '#3a3442');
+      cover.setAttribute('opacity', '0.96');
+      const texture = host.querySelector('#vw-prize-texture');
+      if (texture && texture.parentNode) texture.parentNode.insertBefore(cover, texture.nextSibling);
+      else path.parentNode.appendChild(cover);
+    });
+    host.querySelectorAll(`text[data-id="${id}"]`).forEach((text) => {
+      text.setAttribute('fill', '#ddd6e2');
+      text.setAttribute('opacity', '0.85');
+    });
   },
 
   _ink(hex) {
@@ -296,7 +330,7 @@ window.VinylAnim = {
       );
     }
     return `
-      <g mask="url(#${id}-prize-mask)" style="mix-blend-mode:soft-light">
+      <g id="${id}-prize-texture" mask="url(#${id}-prize-mask)" style="mix-blend-mode:soft-light">
         ${grooves.join('')}
         ${flashes.join('')}
         ${specks.join('')}

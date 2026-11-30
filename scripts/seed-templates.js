@@ -22,6 +22,21 @@ const AREAS = [
   'Dirección',
 ];
 
+const DIRECCION = {
+  'Sistemas de Información': 'Tecnología',
+  'Recursos Humanos': 'Corporativo',
+  Finanzas: 'Corporativo',
+  Legal: 'Corporativo',
+  Compras: 'Corporativo',
+  Ventas: 'Comercial',
+  Marketing: 'Comercial',
+  'Atención a Clientes': 'Comercial',
+  Operaciones: 'Operaciones',
+  Logística: 'Operaciones',
+  Calidad: 'Operaciones',
+  Dirección: 'General',
+};
+
 async function buildParticipantes() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Participantes');
@@ -29,6 +44,7 @@ async function buildParticipantes() {
     { header: 'ID', key: 'id', width: 12 },
     { header: 'Nombre', key: 'nombre', width: 32 },
     { header: 'Área', key: 'area', width: 22 },
+    { header: 'Dirección', key: 'direccion', width: 18 },
   ];
 
   const first = [
@@ -48,6 +64,7 @@ async function buildParticipantes() {
       id: `E${String(n).padStart(3, '0')}`,
       nombre: `${first[i % first.length]} ${last[i % last.length]} Sis${n}`,
       area: 'Sistemas de Información',
+      direccion: 'Tecnología',
     });
   }
   // Otras áreas: total ~60 colaboradores (nombres únicos)
@@ -58,6 +75,7 @@ async function buildParticipantes() {
       id: `E${String(n).padStart(3, '0')}`,
       nombre: `${first[(i + 3) % first.length]} ${last[(i + 7) % last.length]} ${last[(i + 11) % last.length]} ${n}`,
       area,
+      direccion: DIRECCION[area] || 'General',
     });
   }
 

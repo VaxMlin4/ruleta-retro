@@ -33,6 +33,7 @@ function validateEmpleados(rows) {
     if (!r.id) errors.push({ row: r.rowNumber, message: 'ID vacío.' });
     if (!r.nombre) errors.push({ row: r.rowNumber, message: 'Nombre vacío.' });
     if (!r.area) errors.push({ row: r.rowNumber, message: 'Área vacía.' });
+    if (!r.direccion) errors.push({ row: r.rowNumber, message: 'Dirección vacía.' });
     if (r.id) {
       if (ids.has(r.id)) errors.push({ row: r.rowNumber, message: `ID duplicado: ${r.id}` });
       ids.add(r.id);

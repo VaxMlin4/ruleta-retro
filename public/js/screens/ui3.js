@@ -14,7 +14,7 @@ window.UI3 = {
       <div class="ruleta-stage">
         <p class="eyebrow">El gran sorteo</p>
         <h1 class="brand-title" style="font-size:clamp(1.25rem,2.8vw,2rem)">Disco y Destino <span class="retro" style="display:inline;font-size:0.7em">70's</span></h1>
-        <div class="marquee"><span class="label" id="ui3-question" style="font-size:1rem;letter-spacing:0.12em">¿QUÉ PREMIO SALDRÁ?</span></div>
+        <div class="marquee"><span class="label" id="ui3-question" style="font-size:1rem;letter-spacing:0.12em">¿QUÉ PREMIOS SALDRÁN?</span></div>
         <div class="prize-picks" id="ui3-picks"></div>
         <aside class="prize-board" id="ui3-board-left" aria-label="Premios disponibles, lado izquierdo"></aside>
         <div class="ruleta-wheel-slot">
@@ -43,7 +43,7 @@ window.UI3 = {
         return;
       }
       const question = el.querySelector('#ui3-question');
-      question.textContent = '¿QUÉ PREMIO SALDRÁ?';
+      question.textContent = '¿QUÉ PREMIOS SALDRÁN?';
       const snap = app.state.snapshot || (await app.refreshSnapshot());
       const prizes = wheelPrizes(snap.premios || [], lote);
       const picks = el.querySelector('#ui3-picks');
@@ -59,10 +59,11 @@ window.UI3 = {
       const host = el.querySelector('#ui3-wheel');
       for (let i = 0; i < lote.length; i += 1) {
         if (app.state.abortAnim) return;
-        question.textContent = '¿QUÉ PREMIO SALDRÁ?';
+        question.textContent = '¿QUÉ PREMIOS SALDRÁN?';
         const winnerId = prizeKey(lote[i].premio && lote[i].premio.nombre);
         const zoom = i === 0 ? 'in' : i === 2 ? 'out' : 'hold';
         const direction = i % 2 === 0 ? -1 : 1;
+        let spent = Promise.resolve();
         await VinylAnim.spin(host, prizes, winnerId, () => {
           const box = picks.children[i];
           if (box) {
@@ -71,9 +72,17 @@ window.UI3 = {
             box.innerHTML = `<span>${esc(lote[i].premio.nombre)}</span>`;
           }
           question.textContent = lote[i].premio.nombre;
+          const result = spendPrize(el, lote[i].premio && lote[i].premio.nombre);
+          if (result.emptied) {
+            const row = prizes.find((prize) => prize.id === winnerId);
+            if (row) row.agotado = true;
+            VinylAnim.markSpent(host, winnerId);
+          }
+          spent = result.done;
         }, { duration: i === 0 ? 6.2 : 5.1, spins: 4, zoom, direction });
         if (app.state.abortAnim) return;
-        await wait(i === lote.length - 1 ? 900 : 650);
+        await spent;
+        await wait(i === lote.length - 1 ? 500 : 350);
       }
       if (app.state.abortAnim) return;
       AppFlow.afterPrize();
@@ -180,13 +189,54 @@ function roundStock(premios, lote) {
 }
 
 function paintBoards(root, premios, lote) {
-  const rows = roundStock(premios, lote);
+  const rows = roundStock(premios, lote).filter((row) => row.disponible > 0);
   const total = rows.reduce((sum, row) => sum + row.disponible, 0);
-  const left = [];
-  const right = [];
-  rows.forEach((row, i) => (i % 2 === 0 ? left : right).push(row));
-  fillBoard(root.querySelector('#ui3-board-left'), left, total);
-  fillBoard(root.querySelector('#ui3-board-right'), right, total);
+  fillBoard(root.querySelector('#ui3-board-left'), rows, total);
+  fillBoard(root.querySelector('#ui3-board-right'), rows, total);
+}
+
+function spendPrize(root, nombre) {
+  const key = prizeKey(nombre);
+  let emptied = false;
+  root.querySelectorAll('.prize-board').forEach((board) => {
+    const totalEl = board.querySelector('.prize-board-total');
+    if (totalEl) {
+      totalEl.textContent = String(Math.max(0, (Number(totalEl.textContent) || 0) - 1));
+    }
+    board.querySelectorAll('.prize-row').forEach((row) => {
+      if (row.dataset.key !== key || row.dataset.spent === '1') return;
+      const qty = row.querySelector('.qty');
+      const next = Math.max(0, (Number(qty && qty.textContent) || 0) - 1);
+      if (qty) qty.textContent = String(next);
+      row.classList.add('is-hit');
+      if (next > 0) return;
+      emptied = true;
+      row.dataset.spent = '1';
+      row.classList.add('is-out');
+      window.setTimeout(() => row.classList.add('is-struck'), 700);
+      window.setTimeout(() => row.classList.add('is-gone'), 1500);
+      window.setTimeout(() => {
+        row.remove();
+        trimBoardRoll(board);
+      }, 1950);
+    });
+  });
+  return {
+    emptied,
+    done: new Promise((resolve) => window.setTimeout(resolve, emptied ? 2100 : 0)),
+  };
+}
+
+function trimBoardRoll(board) {
+  const win = board.querySelector('.prize-board-window');
+  const track = board.querySelector('.prize-board-track');
+  const list = board.querySelector('.prize-board-list');
+  if (!win || !track || !list) return;
+  if (list.scrollHeight <= win.clientHeight + 6) {
+    track.querySelectorAll('.prize-board-list[aria-hidden="true"]').forEach((clone) => clone.remove());
+    track.classList.remove('is-rolling');
+    track.style.animationDuration = '';
+  }
 }
 
 function fillBoard(host, items, total) {
@@ -194,7 +244,7 @@ function fillBoard(host, items, total) {
   const rows = items
     .map((it) => {
       const out = it.disponible <= 0;
-      return `<li class="prize-row${out ? ' is-out' : ''}">
+      return `<li class="prize-row${out ? ' is-out' : ''}" data-key="${esc(prizeKey(it.nombre))}">
         <span class="name" title="${esc(it.nombre)}">${esc(it.nombre)}</span>
         <span class="qty">${it.disponible}</span>
       </li>`;

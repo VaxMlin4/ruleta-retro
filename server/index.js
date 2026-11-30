@@ -1,8 +1,17 @@
 'use strict';
 
 const path = require('path');
+const { spawn } = require('child_process');
 const express = require('express');
 const { getDb } = require('./db');
+
+function openBrowser(url) {
+  if (process.execArgv.includes('--watch')) return;
+  const child = process.platform === 'win32'
+    ? spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true })
+    : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { detached: true, stdio: 'ignore' });
+  child.unref();
+}
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -29,6 +38,9 @@ app.get('*', (_req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
+const url = `http://localhost:${PORT}`;
+
 app.listen(PORT, HOST, () => {
-  console.log(`Disco y Destino 70's → http://${HOST}:${PORT}`);
+  console.log(`Disco y Destino 70's → ${url}`);
+  openBrowser(url);
 });

@@ -53,6 +53,7 @@ window.UI6 = {
           (item) => `<article class="glow-card celeb-card" style="--draw-color:${item.color}">
             <p class="eyebrow">¡Felicidades!</p>
             <p class="winner-name">${escapeHtml(item.empleado && item.empleado.nombre)}</p>
+            <p class="area-line">Dirección: ${escapeHtml(item.direccion && item.direccion.nombre)}</p>
             <p class="area-line">Área: ${escapeHtml(item.area && item.area.nombre)}</p>
             <p class="prize-line">Premio: ${escapeHtml(item.premio && item.premio.nombre)}</p>
           </article>`

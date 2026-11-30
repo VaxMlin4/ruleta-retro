@@ -26,7 +26,7 @@ PORT=3000 npm start
 
 En `templates/`:
 
-- `participantes.xlsx` — columnas: **ID · Nombre · Área**
+- `participantes.xlsx` — columnas: **ID · Nombre · Área · Dirección**
 - `premios.xlsx` — columnas: **ID · Artículo · Cantidad**
 
 También servidas en `/templates/...` con la app en marcha.

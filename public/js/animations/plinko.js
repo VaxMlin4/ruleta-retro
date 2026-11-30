@@ -406,8 +406,8 @@
     return layout.pockets.find((p) => p.id === id) || layout.pockets[0];
   }
 
-  function ballHitsPocket(s, p) {
-    const r = CFG.ballR - 0.5;
+  function ballHitsPocket(s, p, pad) {
+    const r = pad == null ? CFG.ballR - 0.5 : pad;
     const left = p.x - p.w / 2;
     const right = p.x + p.w / 2;
     const top = p.y;
@@ -419,10 +419,10 @@
     return dx * dx + dy * dy < r * r;
   }
 
-  function hitsForeignPocket(samples, layout, winner, allowWinner) {
+  function hitsForeignPocket(samples, layout, winner, allowWinner, pad) {
     for (const s of samples) {
       for (const p of layout.pockets) {
-        if (!ballHitsPocket(s, p)) continue;
+        if (!ballHitsPocket(s, p, pad)) continue;
         if (allowWinner && p.id === winner.id) continue;
         return true;
       }
@@ -433,11 +433,22 @@
   function sampleHop(x0, y0, x1, y1, rot0, rng, g, maxRise) {
     const dy = y1 - y0;
     const dx = x1 - x0;
+    const cap = Math.min(maxRise == null ? 22 : maxRise, 28);
+    const dist = Math.hypot(dx, dy);
     const tFloor = Math.sqrt(Math.max(0, (2 * Math.max(dy, 0)) / g)) + 0.04;
-    const extra = 0.02 + rng() * 0.05;
-    let t = clamp(tFloor + extra, 0.1, 0.34);
-    let vy0 = (dy - 0.5 * g * t * t) / t;
-    const cap = Math.min(maxRise == null ? 22 : maxRise, 26);
+    let t;
+    let vy0;
+    if (dy > 4 && dist > 12 && cap >= 10) {
+      const rise = Math.min(cap, 6 + rng() * 4);
+      vy0 = -Math.sqrt(2 * g * rise);
+      t = (-vy0 + Math.sqrt(vy0 * vy0 + 2 * g * dy)) / g;
+      t = clamp(t, 0.12, 0.48);
+      vy0 = (dy - 0.5 * g * t * t) / t;
+    } else {
+      const extra = 0.02 + rng() * 0.05;
+      t = clamp(tFloor + extra, 0.1, 0.34);
+      vy0 = (dy - 0.5 * g * t * t) / t;
+    }
     let guard = 0;
     while (vy0 < 0 && (vy0 * vy0) / (2 * g) > cap && guard < 6) {
       t = Math.max(tFloor + 0.02, t * 0.8);
@@ -446,12 +457,14 @@
     }
     const vx = dx / t;
     const steps = Math.max(5, Math.round(t / CFG.dt));
+    const bow = 0;
     const samples = [];
     let rot = rot0;
     for (let i = 1; i <= steps; i++) {
       const u = (i / steps) * t;
+      const along = i / steps;
       const x = x0 + vx * u;
-      const y = y0 + vy0 * u + 0.5 * g * u * u;
+      const y = y0 + vy0 * u + 0.5 * g * u * u - Math.sin(Math.PI * along) * bow;
       rot += vx * CFG.dt * 2.4;
       samples.push({ x, y, rot, vx, vy: vy0 + g * u });
     }
@@ -525,19 +538,27 @@
       if (s.x < CFG.ballR || s.x > layout.width - CFG.ballR) return false;
       if (s.y < -30) return false;
     }
-    return !hitsForeignPocket(samples, layout, winner, allowWinner);
+    for (let i = 1; i < samples.length; i++) {
+      const a = samples[i - 1];
+      const b = samples[i];
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 4));
+      for (let step = 1; step <= steps; step++) {
+        const t = step / steps;
+        if (hitsForeignPocket([{ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }], layout, winner, allowWinner, CFG.ballR + 2)) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   function settleSamples(x, y, rot, rng) {
     const samples = [];
     const base = y;
-    const frames = 42;
+    const frames = 12;
     for (let i = 1; i <= frames; i++) {
-      const t = i / frames;
-      const amp = (1 - t) * (7 + rng() * 4);
-      const wave = Math.sin(t * Math.PI * 2.15) * amp;
-      rot += (rng() - 0.5) * 4;
-      samples.push({ x, y: base - Math.max(0, wave), rot, vx: 0, vy: 0 });
+      rot += (rng() - 0.5) * 1.2;
+      samples.push({ x, y: base, rot, vx: 0, vy: 0 });
     }
     return samples;
   }
@@ -563,200 +584,479 @@
     return { samples, rot };
   }
 
-  function weaveDown(layout, winner, rng, samples, hits, lane) {
-    const g = CFG.gravity;
-    const used = new Set();
-    const laneX = Number.isFinite(lane) ? lane : 0;
-    let x = clamp(layout.width / 2 + laneX, CFG.margin + 36, layout.width - CFG.margin - 36);
-    const home = x;
-    let y = 34;
-    let rot = (rng() - 0.5) * 20;
-    let incomingVx = rng() < 0.5 ? -140 : 140;
-    let hops = 0;
-    const hold = 16;
-    for (let i = 0; i < hold; i++) samples.push({ x, y, rot, vx: 0, vy: 0 });
 
-    const rows = [];
-    for (const pocket of layout.pockets) {
-      if (!rows.includes(pocket.row)) rows.push(pocket.row);
-    }
-    rows.sort((a, b) => a - b);
-
-    function riseCap(atY) {
-      let cap = atY < CFG.firstPocketY - 20 ? 58 : 14;
-      for (const pocket of layout.pockets) {
-        const floor = pocket.y + pocket.h + CFG.ballR + 6;
-        if (floor < atY - 4) cap = Math.min(cap, Math.max(8, atY - floor));
-      }
-      return cap;
+  function fallNaturally(layout, winner, rng, lane) {
+    const samples = [];
+    const hits = [];
+    const laneN = Number.isFinite(lane) ? lane : 0;
+    const restShift = clamp(laneN * 0.34, -(winner.mouth / 2 - CFG.ballR - 4), winner.mouth / 2 - CFG.ballR - 4);
+    const restX = winner.x + restShift;
+    const restY = winner.y + CFG.ballR + 8;
+    const step = 10;
+    const baseMoves = [[1, 0], [0, 1], [1, 1], [2, 1], [1, 2], [3, 1], [2, -1]];
+    const moves = [];
+    for (const move of baseMoves) {
+      moves.push(move, [-move[0], move[1]], [move[0], -move[1]], [-move[0], -move[1]]);
     }
 
-    function pegNear(px, py) {
-      let best = null;
-      let bestD = 82;
+    function key(px, py) {
+      return px + ',' + py;
+    }
+
+    function openCell(nx, ny) {
+      if (nx < 18 || nx > layout.width - 18 || ny < 8 || ny > layout.height - 8) return false;
       for (const peg of layout.pegs) {
-        const dist = Math.hypot(peg.x - px, peg.y - py);
-        if (dist < bestD) {
-          bestD = dist;
-          best = peg.i;
+        if (Math.hypot(nx - peg.x, ny - peg.y) < CFG.ballR + peg.r - 2) return false;
+      }
+      for (const pocket of layout.pockets) {
+        if (pocket.id === winner.id) continue;
+        const left = pocket.x - pocket.w / 2 - 14;
+        const right = pocket.x + pocket.w / 2 + 14;
+        if (nx > left && nx < right && ny > pocket.y - 12 && ny < pocket.y + pocket.h + 12) return false;
+      }
+      return true;
+    }
+
+    function fieldFrom(goalX, goalY) {
+      const gx = clamp(Math.round(goalX / step) * step, 20, layout.width - 20);
+      const gy = Math.round(goalY / step) * step;
+      const start = openCell(gx, gy) ? [gx, gy] : [gx, gy + step];
+      const dist = new Map();
+      const queue = [start];
+      dist.set(key(start[0], start[1]), 0);
+      let head = 0;
+      while (head < queue.length && head < 8000) {
+        const [cx, cy] = queue[head];
+        head += 1;
+        const base = dist.get(key(cx, cy));
+        for (const move of moves) {
+          const nx = cx + move[0] * step;
+          const ny = cy + move[1] * step;
+          const id = key(nx, ny);
+          if (dist.has(id) || !openCell(nx, ny)) continue;
+          dist.set(id, base + 1);
+          queue.push([nx, ny]);
         }
       }
+      return dist;
+    }
+
+    function nearest(dist, px, py) {
+      let best = null;
+      let score = 1e9;
+      dist.forEach((value, id) => {
+        const parts = id.split(',');
+        const cx = Number(parts[0]);
+        const cy = Number(parts[1]);
+        const gap = Math.abs(cx - px) + Math.abs(cy - py);
+        if (gap < score) {
+          score = gap;
+          best = [cx, cy, value];
+        }
+      });
       return best;
     }
 
-    function pushHop(hop, pegIndex) {
-      const base = samples.length;
-      samples.push(...hop.samples);
-      if (pegIndex != null) hits.push({ i: base + hop.samples.length - 1, peg: pegIndex });
-      const end = hop.samples[hop.samples.length - 1];
-      incomingVx = end.vx || incomingVx;
-      x = end.x;
-      y = end.y;
-      rot = hop.rot;
+    const home = fieldFrom(restX, restY);
+    let swingX = layout.width * 0.5;
+    if (Math.abs(restX - layout.width / 2) < 90) swingX = rng() < 0.5 ? layout.width * 0.24 : layout.width * 0.76;
+    else swingX = restX < layout.width / 2 ? layout.width * 0.78 : layout.width * 0.22;
+
+    let here = nearest(home, layout.width / 2, 28);
+    const route = here ? [{ x: here[0], y: here[1] }] : [{ x: layout.width / 2, y: 24 }];
+    let dir = Math.sign(swingX - route[0].x) || 1;
+    let phase = 1;
+    let guard = 0;
+    let legStart = 0;
+    while (here && here[2] > 0 && guard < 90) {
+      guard += 1;
+      if (phase === 1 && (Math.abs(here[0] - swingX) < 40 || here[1] > 180)) {
+        phase = 2;
+        dir = -dir;
+        legStart = route.length - 1;
+      }
+      if (phase === 2 && here[1] > winner.y - 70) break;
+      let pick = null;
+      for (const move of moves) {
+        const nx = here[0] + move[0] * step;
+        const ny = here[1] + move[1] * step;
+        const next = home.get(key(nx, ny));
+        if (next == null) continue;
+        const drop = ny - here[1];
+        const vx = Math.sign(nx - here[0]) || dir;
+        if (phase === 1) {
+          if (drop < 8) continue;
+          const toward = Math.abs(swingX - here[0]) - Math.abs(swingX - nx);
+          const score = drop * 2 + toward * 4 + Math.abs(nx - here[0]) + rng() * 4;
+          if (!pick || score > pick.score) pick = { nx, ny, next, score, vx };
+        } else if (drop >= 8 && vx === dir && next <= here[2] + 2) {
+          const score = drop * 4 + Math.abs(nx - here[0]) * 2 + (next < here[2] ? 10 : 0) + rng() * 3;
+          if (!pick || score > pick.score) pick = { nx, ny, next, score, vx };
+        }
+      }
+      if (!pick && phase === 2) {
+        for (const move of moves) {
+          const nx = here[0] + move[0] * step;
+          const ny = here[1] + move[1] * step;
+          const next = home.get(key(nx, ny));
+          if (next == null || next >= here[2] || ny + 1 < here[1]) continue;
+          const vx = Math.sign(nx - here[0]) || -dir;
+          const score = (here[2] - next) * 5 + Math.max(0, ny - here[1]) * 2;
+          if (!pick || score > pick.score) pick = { nx, ny, next, score, vx };
+        }
+        if (pick) dir = pick.vx;
+      }
+      if (!pick) break;
+      const anchor = route[legStart] || route[0];
+      if (phase === 2 && Math.hypot(here[0] - anchor.x, here[1] - anchor.y) > 48) {
+        dir = -dir;
+        legStart = route.length;
+      }
+      here = [pick.nx, pick.ny, pick.next];
+      route.push({ x: pick.nx, y: pick.ny });
+    }
+    let guard2 = 0;
+    let finishDir = -dir || 1;
+    let finishAnchor = route[route.length - 1];
+    while (here && here[2] > 0 && guard2 < 50) {
+      guard2 += 1;
+      if (Math.hypot(here[0] - finishAnchor.x, here[1] - finishAnchor.y) > 46) {
+        finishDir = -finishDir;
+        finishAnchor = { x: here[0], y: here[1] };
+      }
+      let pick = null;
+      for (const move of moves) {
+        const nx = here[0] + move[0] * step;
+        const ny = here[1] + move[1] * step;
+        const next = home.get(key(nx, ny));
+        if (next == null || next >= here[2]) continue;
+        const drop = ny - here[1];
+        const vx = Math.sign(nx - here[0]) || finishDir;
+        const score = (here[2] - next) * 6 + drop * 3 + (vx === finishDir ? 16 : 0);
+        if (!pick || score > pick.score) pick = { nx, ny, next, score };
+      }
+      if (!pick) break;
+      here = [pick.nx, pick.ny, pick.next];
+      route.push({ x: pick.nx, y: pick.ny });
+    }
+    const tail = route[route.length - 1];
+    if (tail && Math.hypot(tail.x - restX, tail.y - restY) < 28) route.push({ x: restX, y: restY });
+
+    function segmentClear(a, b) {
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      const n = Math.max(1, Math.ceil(dist / 4));
+      for (let i = 0; i <= n; i += 1) {
+        const t = i / n;
+        if (!openCell(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false;
+      }
+      return true;
     }
 
-    function commit(x1, y1, allowWinner, maxRise) {
-      const nx = clamp(x1, CFG.ballR + 2, layout.width - CFG.ballR - 2);
-      const ny = y1;
-      if (Math.hypot(nx - x, ny - y) < 1.2) return true;
-      if (Math.hypot(nx - x, ny - y) > 56) {
-        return commit((x + nx) / 2, (y + ny) / 2, allowWinner, maxRise) && commit(nx, ny, allowWinner, maxRise);
+    function rayHit(x, y, dirX, dirY, ignore) {
+      const len = Math.hypot(dirX, dirY) || 1;
+      const ux = dirX / len;
+      const uy = dirY / len;
+      if (ignore != null) {
+        const left = layout.pegs.find((peg) => peg.i === ignore);
+        if (left) {
+          const ox = x - left.x;
+          const oy = y - left.y;
+          if (ox * ux + oy * uy < 1) return null;
+        }
       }
-      const arc = sampleHop(x, y, nx, ny, rot, rng, g, maxRise);
-      if (hopOk(arc.samples, layout, winner, allowWinner)) {
-        pushHop(arc, pegNear(nx, ny));
-        return true;
+      for (let travel = 8; travel <= 170; travel += 4) {
+        const px = x + ux * travel;
+        const py = y + uy * travel;
+        if (px < 20 || px > layout.width - 20 || py > layout.height - 10) return null;
+        let blocked = false;
+        for (const pocket of layout.pockets) {
+          if (pocket.id === winner.id) continue;
+          const left = pocket.x - pocket.w / 2 - 12;
+          const right = pocket.x + pocket.w / 2 + 12;
+          if (px > left && px < right && py > pocket.y - 10 && py < pocket.y + pocket.h + 10) blocked = true;
+        }
+        if (blocked) return null;
+        for (const peg of layout.pegs) {
+          if (ignore != null && peg.i === ignore) continue;
+          const rad = CFG.ballR + peg.r - 1.05;
+          if (Math.hypot(px - peg.x, py - peg.y) > rad) continue;
+          let lo = Math.max(0, travel - 4);
+          let hi = travel;
+          for (let k = 0; k < 6; k += 1) {
+            const mid = (lo + hi) / 2;
+            const qx = x + ux * mid;
+            const qy = y + uy * mid;
+            if (Math.hypot(qx - peg.x, qy - peg.y) <= rad) hi = mid;
+            else lo = mid;
+          }
+          return {
+            touch: { x: x + ux * lo, y: y + uy * lo, peg: peg.i },
+            t: lo,
+          };
+        }
       }
-      const line = lineHop(x, y, nx, ny, rot);
-      if (hopOk(line.samples, layout, winner, allowWinner)) {
-        pushHop(line, pegNear(nx, ny));
-        return true;
+      return null;
+    }
+
+    function cutsOther(a, b, skipA, skipB) {
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      const n = Math.max(1, Math.ceil(dist / 3));
+      for (let i = 1; i < n; i += 1) {
+        const t = i / n;
+        const px = a.x + (b.x - a.x) * t;
+        const py = a.y + (b.y - a.y) * t;
+        for (const peg of layout.pegs) {
+          if (peg.i === skipA || peg.i === skipB) continue;
+          if (Math.hypot(px - peg.x, py - peg.y) < CFG.ballR + peg.r - 1.5) return true;
+        }
       }
       return false;
     }
 
-    function bouncePeg(peg, allowWinner, maxRise) {
-      const hit = contactOnPeg(x, y, peg);
-      if (hit.y < y + 8) return false;
-      const hop = sampleHop(x, y, hit.x, hit.y, rot, rng, g, maxRise);
-      if (!hopOk(hop.samples, layout, winner, allowWinner)) return false;
-      used.add(peg.i);
-      pushHop(hop, peg.i);
-      hops++;
-      return true;
+    const mood = rng();
+    const steep = rng() < 0.5;
+    const awayCap = 22 + Math.floor(rng() * 28);
+    const openAway = rng() < 0.55;
+
+    function castBounce(x, y, dir, ignore) {
+      const toward = dir === (Math.sign(restX - x) || dir);
+      const needX = Math.abs(restX - x);
+      const far = toward && needX > 80;
+      function search(minDeg, maxDeg, step, capAway) {
+        let best = null;
+        for (let deg = minDeg; deg <= maxDeg; deg += step) {
+          const rad = (deg * Math.PI) / 180;
+          const hit = rayHit(x, y, dir * Math.sin(rad), Math.cos(rad), ignore);
+          if (!hit || hit.t < 12 || hit.t > 160) continue;
+          if (cutsOther({ x, y }, hit.touch, ignore, hit.touch.peg)) continue;
+          const peg = layout.pegs.find((item) => item.i === hit.touch.peg);
+          if (!peg) continue;
+          const nx = hit.touch.x - peg.x;
+          const ny = hit.touch.y - peg.y;
+          const nlen = Math.hypot(nx, ny) || 1;
+          const outDir = Math.sign(nx) || dir;
+          let leaves = false;
+          for (let leave = 16; leave <= 78; leave += 8) {
+            const lr = (leave * Math.PI) / 180;
+            const dx = outDir * Math.sin(lr);
+            const dy = Math.cos(lr);
+            if ((nx * dx + ny * dy) / nlen > 0.25) leaves = true;
+          }
+          if (!leaves) continue;
+          if (!toward && capAway && hit.t > awayCap) continue;
+          const closer = Math.abs(restX - x) - Math.abs(restX - hit.touch.x);
+          if (toward && closer < -8 && needX > 40) continue;
+          let score = rng() * 14 + closer * 1.6;
+          if (toward) score += steep ? 36 - Math.abs(hit.t - 44) : hit.t * (far ? 0.55 : 0.35);
+          else score += awayCap - Math.abs(hit.t - awayCap * 0.55);
+          if (!best || score > best.score) best = hit;
+        }
+        return best;
+      }
+      const minDeg = steep ? 16 : far ? 36 : 14;
+      const maxDeg = steep ? 62 : far ? 82 : 72;
+      const found = search(minDeg, maxDeg, steep ? 7 : 5, true);
+      if (found) return found;
+      return search(14, 76, 6, false);
     }
 
-    function wander(untilY, biasX, strength, loose) {
-      const pull = clamp(strength, 0, 0.8);
+    function bounceFrom(startX, firstDir) {
+      let x = clamp(startX, 80, layout.width - 80);
+      let y = route[0].y;
+      let dir = firstDir || Math.sign(restX - x) || 1;
+      let prevPeg = null;
+      const path = [{ x, y }];
       let guard = 0;
-      while (y < untilY - 8 && guard < 42) {
+      while (guard < 48 && y < restY + 8) {
+        if (y > winner.y - 4 && Math.abs(x - restX) < winner.mouth / 2) break;
         guard += 1;
-        const side = rng() < 0.5 ? -1 : 1;
-        const kick = side * (16 + rng() * 22);
-        let aim = x * (1 - pull) + biasX * pull + kick;
-        if (!loose) aim = clamp(aim, biasX - 70, biasX + 70);
-        aim = clamp(aim, CFG.margin + 18, layout.width - CFG.margin - 18);
-        const ny = Math.min(untilY, y + 28 + rng() * 18);
-        const pegs = pickSidePeg(x, y, ny + 16, layout, rng, used, aim);
-        let bounced = false;
-        for (const peg of pegs) {
-          if (Math.abs(peg.x - x) > 70) continue;
-          if (rng() < 0.28) continue;
-          if (bouncePeg(peg, false, 20)) {
-            bounced = true;
+        const hit = castBounce(x, y, dir, prevPeg) || castBounce(x, y, -dir, prevPeg);
+        if (!hit) break;
+        const peg = layout.pegs.find((item) => item.i === hit.touch.peg);
+        const out = Math.sign(hit.touch.x - (peg ? peg.x : x)) || -Math.sign(hit.touch.x - x) || dir;
+        path.push(hit.touch);
+        prevPeg = hit.touch.peg;
+        x = hit.touch.x;
+        y = hit.touch.y;
+        dir = out || 1;
+      }
+      return { path, x, y, hits: path.filter((mark) => mark.peg).length, prevPeg };
+    }
+
+    function closeRun(run) {
+      const path = run.path.map((point) => ({ x: point.x, y: point.y, peg: point.peg }));
+      let x = run.x;
+      let y = run.y;
+      const hits = run.hits;
+      if (hits >= 4 && Math.abs(x - restX) < winner.mouth / 2 + 18 && y < restY) {
+        let guardD = 0;
+        while (guardD < 24 && y < restY - 4) {
+          guardD += 1;
+          const ny = Math.min(restY, y + 18);
+          const nx = x + (restX - x) * 0.35;
+          if (!segmentClear({ x, y }, { x: nx, y: ny })) break;
+          path.push({ x: nx, y: ny });
+          x = nx;
+          y = ny;
+        }
+      }
+      if (hits >= 3 && !segmentClear(path[path.length - 1], { x: restX, y: restY })) {
+        let guardF = 0;
+        while (guardF < 24 && Math.hypot(restX - x, restY - y) > 12) {
+          guardF += 1;
+          const dx = restX - x;
+          const dy = Math.max(8, restY - y);
+          const dist = Math.hypot(dx, dy) || 1;
+          const options = [
+            [x + (dx / dist) * 18, y + (dy / dist) * 18],
+            [x + (dx / dist) * 10, y + (dy / dist) * 10],
+            [x + Math.sign(dx) * 22, y + 14],
+            [x - Math.sign(dx || 1) * 22, y + 14],
+            [x + Math.sign(dx) * 36, y + 10],
+            [x, y + 16],
+          ];
+          let moved = false;
+          for (const [nx, ny] of options) {
+            if (!segmentClear({ x, y }, { x: nx, y: ny })) continue;
+            path.push({ x: nx, y: ny });
+            x = nx;
+            y = ny;
+            moved = true;
             break;
           }
+          if (!moved) break;
         }
-        if (!bounced) commit(aim, Math.max(ny, y + 8), false, 18);
       }
+      if (hits >= 4 && Math.hypot(restX - x, restY - y) > 12 && Math.hypot(restX - x, restY - y) < 170) {
+        let here = nearest(home, x, y);
+        let guardT = 0;
+        while (here && here[2] > 0 && guardT < 40) {
+          guardT += 1;
+          let pick = null;
+          const prev = path[path.length - 1];
+          for (const move of moves) {
+            const nx = here[0] + move[0] * step;
+            const ny = here[1] + move[1] * step;
+            const next = home.get(key(nx, ny));
+            if (next == null || next >= here[2]) continue;
+            if (!segmentClear(prev, { x: nx, y: ny })) continue;
+            const score = (here[2] - next) * 6 + (ny - here[1]);
+            if (!pick || score > pick.score) pick = { nx, ny, next, score };
+          }
+          if (!pick) break;
+          path.push({ x: pick.nx, y: pick.ny });
+          x = pick.nx;
+          y = pick.ny;
+          here = [pick.nx, pick.ny, pick.next];
+        }
+      }
+      if (hits >= 3 && segmentClear({ x, y }, { x: restX, y: restY })) path.push({ x: restX, y: restY });
+      const end = path[path.length - 1];
+      const arrived = Math.abs(end.x - restX) < winner.mouth / 2 && end.y >= winner.y - 10;
+      return { path, hits, arrived };
     }
 
-    function descend(x0, x1, yTo, allowWinner) {
-      const left = Math.min(x0, x1);
-      const right = Math.max(x0, x1);
-      const mid = (left + right) / 2;
-      if (right - left < 10) {
-        commit(mid, yTo, allowWinner, 8);
-        return;
-      }
-      if (x < left || x > right) commit(mid, y, false, riseCap(y));
-      let toRight = x <= mid;
-      let guard = 0;
-      while (y < yTo - 12 && guard < 7) {
-        guard++;
-        const ny = Math.min(yTo, y + 22 + rng() * 12);
-        const edge = toRight ? right - 1 : left + 1;
-        const nx = clamp(x + Math.sign(edge - x || 1) * Math.min(Math.abs(edge - x), 36), left, right);
-        if (!commit(nx, ny, allowWinner, 8)) {
-          if (!commit(clamp(x, left, right), ny, allowWinner, 6)) break;
-        }
-        toRight = !toRight;
-      }
-      commit(allowWinner ? clamp(winner.x, left, right) : mid, yTo, allowWinner, 8);
-    }
-
-    for (const row of rows) {
-      if (row > winner.row) break;
-      const rowPockets = layout.pockets.filter((pocket) => pocket.row === row);
-      let top = rowPockets[0].y;
-      let bottom = rowPockets[0].y + rowPockets[0].h;
-      for (const pocket of rowPockets) {
-        if (pocket.y < top) top = pocket.y;
-        if (pocket.y + pocket.h > bottom) bottom = pocket.y + pocket.h;
-      }
-      const laneY = top - CFG.ballR - 18;
-      const belowY = bottom + CFG.ballR + 14;
-      const channels = channelsFor(rowPockets, layout.width);
-
-      if (row === winner.row) {
-        wander(laneY, winner.x, 0.62, true);
-        const half = Math.max(5, winner.mouth / 2 - CFG.ballR - 1);
-        descend(winner.x - half, winner.x + half, winner.y + CFG.ballR + 8, true);
+    const side = Math.sign(restX - layout.width / 2) || (openAway ? -1 : 1);
+    const reach = 80 + mood * 150;
+    const approach = openAway ? -side : side;
+    const base = clamp(restX - approach * reach + laneN * 0.45, 80, layout.width - 80);
+    const opening = Math.sign(restX - base) * (openAway ? -1 : 1) || 1;
+    let best = closeRun(bounceFrom(base, opening));
+    if (!best.arrived || best.hits < 4) {
+      best = null;
+      const fallbacks = [route[0].x, base - 90, base + 90, restX - side * 140];
+      for (const startX of fallbacks) {
+        const closed = closeRun(bounceFrom(startX, Math.sign(restX - startX) || 1));
+        if (!closed.arrived || closed.hits < 4) continue;
+        best = closed;
         break;
       }
-      wander(laneY, home, 0.55);
-      const channel = nearestChannel(channels, x + (rng() - 0.5) * 36) || channels[0];
-      if (channel) descend(channel.x0, channel.x1, belowY, false);
-      else commit(x, belowY, false, 12);
+    }
+    const marks = best ? best.path : [];
+    const pegHits = best ? best.hits : 0;
+    const landed = !!best;
+
+    function straighten(points) {
+      if (points.length < 3) return points.slice();
+      const out = [points[0]];
+      let i = 0;
+      while (i < points.length - 1) {
+        let best = i + 1;
+        const ax = points[best].x - points[i].x;
+        const ay = points[best].y - points[i].y;
+        const alen = Math.hypot(ax, ay) || 1;
+        for (let j = i + 2; j < points.length; j += 1) {
+          if (!segmentClear(points[i], points[j])) break;
+          const bx = points[j].x - points[i].x;
+          const by = points[j].y - points[i].y;
+          const dot = (ax * bx + ay * by) / (alen * (Math.hypot(bx, by) || 1));
+          if (dot < 0.9) break;
+          best = j;
+        }
+        out.push(points[best]);
+        i = best;
+      }
+      return out;
     }
 
-    const restY = winner.y + CFG.ballR + 8;
-    if (Math.abs(x - winner.x) > 8 || y < winner.y + 4) {
-      const laneY = winner.y - CFG.ballR - 18;
-      if (y < laneY) wander(laneY, winner.x, 0.7, true);
-      descend(
-        winner.x - Math.max(5, winner.mouth / 2 - CFG.ballR - 1),
-        winner.x + Math.max(5, winner.mouth / 2 - CFG.ballR - 1),
-        restY,
-        true
-      );
+    const shots = [landed ? marks[0] : route[0]];
+    const source = landed ? marks : straighten(route);
+    for (let i = 1; i < source.length; i += 1) {
+      const from = shots[shots.length - 1];
+      const to = source[i];
+      if (!landed && !segmentClear(from, to)) {
+        shots.push({ x: to.x, y: to.y });
+        continue;
+      }
+      const dist = Math.hypot(to.x - from.x, to.y - from.y);
+      const n = Math.max(1, Math.round(dist / 6));
+      for (let s = 1; s <= n; s += 1) {
+        const t = s / n;
+        shots.push({
+          x: from.x + (to.x - from.x) * t,
+          y: from.y + (to.y - from.y) * t,
+          peg: s === n ? to.peg : 0,
+        });
+      }
     }
-    return { rot, hops };
+
+    let rot = 0;
+    let prevSign = 0;
+    shots.forEach((point, index) => {
+      const prev = shots[Math.max(0, index - 1)];
+      const dx = point.x - prev.x;
+      const sign = Math.abs(dx) > 0.4 ? Math.sign(dx) : 0;
+      rot += dx * 0.16;
+      samples.push({ x: point.x, y: point.y, rot, vx: (sign || prevSign || 1) * 180, vy: 160 });
+      if (point.peg) hits.push({ i: samples.length - 1, peg: point.peg });
+      if (sign) prevSign = sign;
+    });
+
+    const last = samples[samples.length - 1];
+    const settle = settleSamples(last.x, last.y, rot, rng);
+    for (const point of settle) point.y = Math.max(point.y, last.y - 2);
+    samples.push(...settle);
+    const parked = samples[samples.length - 1];
+    const crossed = Math.abs(parked.x - winner.x) < winner.mouth / 2 && parked.y >= winner.y - 8;
+    return { samples, hits, hops: hits.length, crossed };
   }
+
 
   function planDrop(layout, winnerId, seed, lane) {
     const winner = pocketAt(layout, winnerId);
     const numeric = typeof seed === 'number' ? seed >>> 0 : hashString(seed);
     const rng = mulberry32(numeric || 1);
-    const samples = [];
-    const hits = [];
-    const woven = weaveDown(layout, winner, rng, samples, hits, lane);
-    samples.push(...settleSamples(winner.x, winner.y + CFG.ballR + 8, woven.rot, rng));
-
-    let crossed = false;
-    for (const s of samples) {
-      if (!crossed && s.y >= winner.y - 2 && Math.abs(s.x - winner.x) < winner.mouth / 2) crossed = true;
-    }
-
+    const sim = fallNaturally(layout, winner, rng, lane);
     return {
-      samples,
-      hits,
+      samples: sim.samples,
+      hits: sim.hits,
       dt: CFG.dt,
       winnerId: winner.id,
-      crossed,
-      hops: woven.hops,
+      crossed: sim.crossed,
+      hops: sim.hops,
     };
   }
+
 
   function applyCamera(world, cam, scale, offsetX, offsetY) {
     const y = offsetY == null ? -cam * scale : offsetY;
@@ -911,7 +1211,7 @@
 
       function runBalls(specs) {
         const plans = specs.map((spec, index) => {
-          const lane = (index - (specs.length - 1) / 2) * layout.width * 0.32;
+          const lane = (index - (specs.length - 1) / 2) * 42;
           return planDrop(layout, spec.winnerId, spec.seed || spec.winnerId || String(index), lane);
         });
         host.innerHTML = render(layout);
@@ -945,20 +1245,22 @@
         });
         const positions = plans.map((plan) => ({ x: plan.samples[0].x, y: plan.samples[0].y, rot: plan.samples[0].rot || 0 }));
         const offsets = specs.map(() => ({ x: 0, y: 0 }));
-        const clocks = specs.map(() => 0);
+        const clocks = specs.map((_, index) => -index * 0.12);
         const cursors = plans.map(() => 0);
         const tucked = specs.map(() => false);
         const histories = specs.map(() => []);
         const longest = Math.max(
           ...plans.map((plan) => Math.max(plan.dt, (plan.samples.length - 1) * plan.dt))
         );
-        const desired = clamp(6.4 + layout.rows * 0.18, 6.8, 8.2);
-        const rate = clamp(longest / desired, 0.8, 1.08);
+        const pace = 6;
+        const desired = clamp(longest * (pace / CFG.dt) / 230, 2.6, 4.4);
+        const rate = longest / desired;
         const pockets = plans.map((plan) => pocketAt(layout, plan.winnerId));
         let arrived = false;
         let shownScale = 0;
-        let smoothCenter = 0;
-        let smoothSpan = 0;
+        let camY = 0;
+        let camVel = 0;
+        let seenY = 0;
         let lockedView = null;
         let justSettled = null;
         const camState = { y: 0 };
@@ -973,38 +1275,46 @@
 
         function frameBalls(delta) {
           if (lockedView) return lockedView;
-          const falling = [];
-          for (let i = 0; i < positions.length; i += 1) {
-            if (!tucked[i]) falling.push(positions[i]);
-          }
-          const focus = falling.length ? falling : justSettled ? [justSettled] : positions;
           const viewW = host.clientWidth || layout.width;
           const viewH = host.clientHeight || 640;
-          const widthScale = viewW / layout.width || 1;
-          let minY = focus[0].y;
-          let maxY = focus[0].y;
-          for (const point of focus) {
-            minY = Math.min(minY, point.y - 86);
-            maxY = Math.max(maxY, point.y + 120);
-          }
-          const center = (minY + maxY) / 2;
-          const span = Math.max(220, maxY - minY);
-          if (!smoothCenter) {
-            smoothCenter = center;
-            smoothSpan = span;
-          }
-          const step = delta || 0.016;
-          smoothCenter = glide(smoothCenter, center, step, 28, 108);
-          smoothSpan = glide(smoothSpan, span, step, 40, 60);
-          const fitScale = Math.min(widthScale, viewH / smoothSpan);
-          if (!shownScale) shownScale = fitScale;
-          else if (fitScale < shownScale) shownScale = glide(shownScale, fitScale, step, 0.02, 0.06);
-          const scale = shownScale;
+          const scale = viewW / layout.width || 1;
           const offsetX = (viewW - layout.width * scale) / 2;
           const viewVirtual = viewH / scale;
-          const cam = clamp(smoothCenter - viewVirtual / 2, 0, Math.max(0, layout.height - viewVirtual));
-          const frame = { scale, offsetX, cam };
-          if (!falling.length) lockedView = frame;
+          let focus = 0;
+          let count = 0;
+          for (let i = 0; i < positions.length; i += 1) {
+            if (tucked[i]) continue;
+            focus += positions[i].y;
+            count += 1;
+          }
+          if (!count) focus = justSettled ? justSettled.y : layout.height * 0.55;
+          else focus /= count;
+          let deepest = 0;
+          let falling = 0;
+          for (let i = 0; i < positions.length; i += 1) {
+            if (tucked[i]) continue;
+            deepest = Math.max(deepest, positions[i].y);
+            falling += 1;
+          }
+          seenY = Math.max(seenY, deepest);
+          if (!falling) {
+            for (let i = 0; i < pockets.length; i += 1) {
+              if (pockets[i]) seenY = Math.max(seenY, pockets[i].y + pockets[i].h * 0.45);
+            }
+          }
+          const camTarget = clamp(seenY - viewVirtual * 0.42, 0, Math.max(0, layout.height - viewVirtual));
+          const step = delta || 0.016;
+          if (camTarget > camY) {
+            const gap = camTarget - camY;
+            const want = Math.min(260, gap * 1.6);
+            camVel += (want - camVel) * Math.min(1, step * 2.2);
+            if (camVel < 0) camVel = 0;
+            camY = Math.min(camTarget, camY + camVel * step);
+          } else {
+            camVel = 0;
+          }
+          const frame = { scale, offsetX, cam: camY };
+          if (!falling && camTarget - camY < 12) lockedView = frame;
           return frame;
         }
 
@@ -1048,35 +1358,46 @@
               offsets[i].y = 0;
               continue;
             }
-            offsets[i].x *= 0.985;
-            offsets[i].y *= 0.985;
+            offsets[i].x *= 0.94;
+            offsets[i].y *= 0.94;
           }
-          const maxStep = 1.4;
-          for (let i = 0; i < bases.length; i += 1) {
-            if (bases[i].done) continue;
-            for (let j = i + 1; j < bases.length; j += 1) {
-              if (bases[j].done) continue;
-              let dx = bases[j].x + offsets[j].x - (bases[i].x + offsets[i].x);
-              let dy = bases[j].y + offsets[j].y - (bases[i].y + offsets[i].y);
-              let dist = Math.hypot(dx, dy);
-              if (dist >= minDist) continue;
-              if (dist < 0.001) {
-                dx = 1;
-                dy = 0.2;
-                dist = Math.hypot(dx, dy);
+          const maxStep = 7;
+          for (let pass = 0; pass < 3; pass += 1) {
+            for (let i = 0; i < bases.length; i += 1) {
+              for (let j = i + 1; j < bases.length; j += 1) {
+                let dx = bases[j].x + offsets[j].x - (bases[i].x + offsets[i].x);
+                let dy = bases[j].y + offsets[j].y - (bases[i].y + offsets[i].y);
+                let dist = Math.hypot(dx, dy);
+                if (dist >= minDist) continue;
+                if (dist < 0.001) {
+                  dx = i % 2 === 0 ? 1 : -1;
+                  dy = 0.15;
+                  dist = Math.hypot(dx, dy);
+                }
+                const push = Math.min((minDist - dist) / 2, maxStep);
+                const nx = dx / dist;
+                const ny = dy / dist * 0.35;
+                const horiz = nx === 0 ? (i % 2 === 0 ? 1 : -1) : nx;
+                offsets[i].x -= horiz * push;
+                offsets[i].y -= ny * push;
+                offsets[j].x += horiz * push;
+                offsets[j].y += ny * push;
               }
-              const push = Math.min((minDist - dist) / 2, maxStep);
-              const nx = dx / dist;
-              const ny = dy / dist;
-              offsets[i].x -= nx * push;
-              offsets[i].y -= ny * push;
-              offsets[j].x += nx * push;
-              offsets[j].y += ny * push;
             }
           }
           for (let i = 0; i < positions.length; i += 1) {
             positions[i].x = clamp(bases[i].x + offsets[i].x, CFG.margin + radius, layout.width - CFG.margin - radius);
             positions[i].y = clamp(bases[i].y + offsets[i].y, radius, layout.height - radius);
+            for (const peg of layout.pegs) {
+              const dx = positions[i].x - peg.x;
+              const dy = positions[i].y - peg.y;
+              const min = radius + peg.r + 1;
+              const dist = Math.hypot(dx, dy);
+              if (dist >= min || dist < 0.01) continue;
+              const push = min - dist;
+              positions[i].x += (dx / dist) * push;
+              positions[i].y += (dy / dist) * push * 0.15;
+            }
             positions[i].rot = bases[i].rot;
             const pocket = pockets[i];
             if (!tucked[i] && pocket && Math.abs(positions[i].x - pocket.x) < pocket.w / 2 - 2 && positions[i].y > pocket.y + 4) {
@@ -1179,9 +1500,12 @@
         needsCamera = layout.height > viewVirtual + 12;
       }
 
+      let deepestY = 0;
+      let camVel = 0;
       function targetCam(ballY) {
         if (!needsCamera) return 0;
-        const desired = ballY - viewVirtual * 0.4;
+        deepestY = Math.max(deepestY, ballY);
+        const desired = deepestY - viewVirtual * 0.46;
         return clamp(desired, 0, Math.max(0, layout.height - viewVirtual));
       }
 
@@ -1211,8 +1535,8 @@
 
       const dt = plan.dt;
       const simT = Math.max(dt, (plan.samples.length - 1) * dt);
-      const desired = clamp(3.5 + layout.rows * 0.34, 4.1, 8.1);
-      const rate = clamp(simT / desired, 0.94, 1.45);
+      const desired = clamp(simT * (6 / dt) / 230, 2.6, 4.4);
+      const rate = simT / desired;
       let elapsed = 0;
       let hitCursor = 0;
       let arrived = false;
@@ -1287,7 +1611,15 @@
         tuckBehind(sample);
         fit();
         const follow = targetCam(sample.y);
-        cam += (follow - cam) * (1 - Math.exp(-5.5 * delta));
+        if (follow > cam) {
+          const gap = follow - cam;
+          const want = Math.min(260, gap * 1.6);
+          camVel += (want - camVel) * Math.min(1, delta * 2.2);
+          if (camVel < 0) camVel = 0;
+          cam = Math.min(follow, cam + camVel * delta);
+        } else {
+          camVel = 0;
+        }
         applyCamera(world, cam, scale, offsetX);
         while (hitCursor < plan.hits.length && plan.hits[hitCursor].i <= idx) {
           flash(plan.hits[hitCursor].peg);

@@ -12,16 +12,9 @@ const ROOT = path.join(__dirname, '..');
 const DATA = path.join(ROOT, 'data');
 const TEST_DB = path.join(DATA, 'test-engine.sqlite');
 
-// Isolate DB before requiring modules
 fs.mkdirSync(DATA, { recursive: true });
 if (fs.existsSync(TEST_DB)) fs.unlinkSync(TEST_DB);
 process.env.RULETA_DB = TEST_DB;
-
-// Patch db path via monkey — our db.js uses fixed path; swap file
-const realDb = path.join(DATA, 'ruleta.sqlite');
-const backup = realDb + '.bak-test';
-if (fs.existsSync(realDb)) fs.renameSync(realDb, backup);
-if (fs.existsSync(TEST_DB)) fs.unlinkSync(TEST_DB);
 
 const { getDb, getActiveEventId, getEvent } = require('../server/db');
 const { importEmpleados, importPremios } = require('../server/services/importExcel');
@@ -56,11 +49,11 @@ async function main() {
 
   // Build sample data
   const empRows = [];
-  for (let i = 1; i <= 8; i++) empRows.push([`S${i}`, `Sis Persona ${i}`, 'Sistemas de Información']);
-  for (let i = 1; i <= 20; i++) empRows.push([`V${i}`, `Ventas Persona ${i}`, 'Ventas']);
-  for (let i = 1; i <= 10; i++) empRows.push([`F${i}`, `Fin Persona ${i}`, 'Finanzas']);
+  for (let i = 1; i <= 8; i++) empRows.push([`S${i}`, `Sis Persona ${i}`, 'Sistemas de Información', 'Tecnología']);
+  for (let i = 1; i <= 20; i++) empRows.push([`V${i}`, `Ventas Persona ${i}`, 'Ventas', 'Comercial']);
+  for (let i = 1; i <= 10; i++) empRows.push([`F${i}`, `Fin Persona ${i}`, 'Finanzas', 'Corporativo']);
 
-  const empBuf = await bufferFromRows(['ID', 'Nombre', 'Área'], empRows);
+  const empBuf = await bufferFromRows(['ID', 'Nombre', 'Área', 'Dirección'], empRows);
   const premBuf = await bufferFromRows(
     ['ID', 'Artículo', 'Cantidad'],
     [
@@ -88,23 +81,28 @@ async function main() {
 
   const ids = new Set();
   const sistemasWinners = [];
+  const areaWins = {};
   for (let i = 0; i < 10; i++) {
     const d = executeDraw();
     assert(d.ok, `Draw ${i + 1} OK`);
     assert(!ids.has(d.empleado.id), `Colaborador único ${d.empleado.id}`);
+    assert(d.direccion && d.direccion.nombre, `Draw ${i + 1} trae dirección`);
     ids.add(d.empleado.id);
+    areaWins[d.area.nombre] = (areaWins[d.area.nombre] || 0) + 1;
     if (d.area.esSistemas) sistemasWinners.push(d.empleado.id);
-    // Replay must return same
     const replay = getSorteoById(d.sorteoId);
     assert(replay.empleado.id === d.empleado.id, `Replay colaborador draw ${i + 1}`);
     assert(replay.premio.id === d.premio.id, `Replay premio draw ${i + 1}`);
+    assert(replay.direccion.nombre === d.direccion.nombre, `Replay dirección draw ${i + 1}`);
     releaseAnimationLock();
   }
 
   const event = getEvent();
+  assert(areaWins['Ventas'] >= 1, 'Ventas tiene al menos un ganador');
+  assert(areaWins['Finanzas'] >= 1, 'Finanzas tiene al menos un ganador');
   assert(
-    event.sistemas_ganadores <= event.sistemas_cuota_objetivo,
-    `Sistemas ganadores ${event.sistemas_ganadores} ≤ cuota ${event.sistemas_cuota_objetivo}`
+    event.sistemas_ganadores === event.sistemas_cuota_objetivo,
+    `Sistemas ganó su cuota (${event.sistemas_ganadores} de ${event.sistemas_cuota_objetivo})`
   );
   assert(event.estado === 'finalizado' || event.estado === 'en_curso', 'Estado tras agotar');
 
@@ -115,18 +113,10 @@ async function main() {
   assert(!bad.ok, 'Import bloqueado tras evento iniciado/finalizado');
 
   console.log(`\nResultado: ${passed} passed, ${failed} failed\n`);
-
-  // restore
-  try {
-    if (fs.existsSync(realDb)) fs.unlinkSync(realDb);
-  } catch (_) {}
-  if (fs.existsSync(backup)) fs.renameSync(backup, realDb);
-
   process.exit(failed ? 1 : 0);
 }
 
 main().catch((e) => {
   console.error(e);
-  if (fs.existsSync(backup) && !fs.existsSync(realDb)) fs.renameSync(backup, realDb);
   process.exit(1);
 });

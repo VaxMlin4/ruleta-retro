@@ -93,7 +93,7 @@ window.UI1 = {
               <button type="button" class="btn btn-primary" data-pick="empleados">Seleccionar archivo</button>
               <input type="file" accept=".xlsx,.xls" hidden data-file="empleados" />
             </div>
-            <p class="upload-meta">ID · Nombre · Área</p>
+            <p class="upload-meta">ID · Nombre · Área · Dirección</p>
             <p class="upload-status" data-status="empleados"></p>
             <p style="text-align:center;margin-top:0.4rem"><a class="btn-link" href="/templates/participantes.xlsx">Descargar plantilla</a></p>
           </div>

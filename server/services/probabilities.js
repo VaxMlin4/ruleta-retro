@@ -40,8 +40,8 @@ function computeProbabilities(cuotaHint) {
 
   return {
     modelo:
-      '1) Premio ponderado por unidades disponibles. 2) Área ponderada por elegibles actuales (Sistemas de Información excluida al alcanzar cuota). 3) Colaborador uniforme dentro del área.',
-    aviso: 'Las áreas NO tienen la misma probabilidad. Sistemas de Información tiene cuota 2–3, no ventaja por tamaño pequeño.',
+      '1) Cada área tiene al menos un ganador. 2) Sistemas de Información gana 2 o 3 personas y no más. 3) Los premios que sobran pesan más para quien pertenece a una dirección con más gente. El premio sigue ponderado por unidades disponibles.',
+    aviso: 'Después de cubrir las áreas, una dirección pequeña tiene menos probabilidad. Sistemas de Información tiene cuota 2–3.',
     cuotaSistemas: viability.cuotaRango,
     elegibles: viability.elegibles,
     unidades: viability.unidades,

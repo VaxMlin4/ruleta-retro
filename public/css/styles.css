@@ -765,10 +765,13 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   align-items: center;
   gap: 0.45rem;
   min-height: 1.85rem;
+  max-height: 4.2rem;
   padding: 0.18rem 0.4rem;
   border-radius: 999px;
   background: rgba(255, 195, 84, 0.08);
   border: 1px solid rgba(255, 195, 84, 0.22);
+  overflow: hidden;
+  transition: opacity 0.4s ease, max-height 0.4s ease, min-height 0.4s ease, padding 0.4s ease, margin 0.4s ease;
 }
 .prize-row:nth-child(even) {
   background: rgba(145, 44, 112, 0.28);
@@ -809,6 +812,24 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   text-shadow: none;
   background: transparent;
   box-shadow: none;
+}
+.prize-row.is-struck .name {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  text-decoration-color: #c8c2d0;
+}
+.prize-row.is-gone {
+  opacity: 0;
+  max-height: 0;
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  margin-top: -0.28rem;
+  border-width: 0;
+  pointer-events: none;
+}
+.prize-row.is-hit .qty {
+  transform: scale(1.12);
 }
 .prize-board-track.is-rolling {
   animation: prize-roll linear infinite;

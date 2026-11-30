@@ -52,28 +52,103 @@ function loadPools(event) {
 
 const BATCH_COLORS = ['#FFC354', '#F47D20', '#912C70'];
 
+function directionKey(direccion, areaNombre) {
+  const raw = String(direccion || areaNombre || '').trim();
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function directionLabel(direccion, areaNombre) {
+  const raw = String(direccion || '').trim();
+  return raw || String(areaNombre || '').trim();
+}
+
+function winCounts(eventId) {
+  const rows = getDb()
+    .prepare('SELECT area_id, COUNT(*) AS c FROM sorteos WHERE evento_id = ? GROUP BY area_id')
+    .all(eventId);
+  const map = new Map();
+  rows.forEach((row) => map.set(row.area_id, row.c));
+  return map;
+}
+
+function directionSizes() {
+  const rows = getDb()
+    .prepare(
+      `SELECT e.direccion, a.nombre AS area_nombre
+       FROM empleados e JOIN areas a ON a.id = e.area_id`
+    )
+    .all();
+  const sizes = new Map();
+  rows.forEach((row) => {
+    const key = directionKey(row.direccion, row.area_nombre);
+    sizes.set(key, (sizes.get(key) || 0) + 1);
+  });
+  return sizes;
+}
+
+function eligiblePeople(areaIds) {
+  if (!areaIds.length) return [];
+  const marks = areaIds.map(() => '?').join(',');
+  return getDb()
+    .prepare(
+      `SELECT e.*, a.nombre AS area_nombre, a.es_sistemas
+       FROM empleados e JOIN areas a ON a.id = e.area_id
+       WHERE e.elegible = 1 AND e.area_id IN (${marks})`
+    )
+    .all(...areaIds);
+}
+
+function areasStillOwed(event) {
+  const cuota = Number(event.sistemas_cuota_objetivo) || 0;
+  const wins = winCounts(event.id);
+  const areas = getDb().prepare('SELECT id, es_sistemas FROM areas').all();
+  return areas.filter((area) => {
+    const won = wins.get(area.id) || 0;
+    if (area.es_sistemas) return won < Math.max(1, cuota);
+    return won < 1;
+  });
+}
+
 function pickPrizeAreaEmployeePreview(event, options = {}) {
   const exclude = new Set(options.excludeAreaIds || []);
   const loaded = loadPools(event);
-  let areas = loaded.areas;
-  if (exclude.size) {
-    const filtered = areas.filter((a) => !exclude.has(a.id));
-    if (!filtered.length) {
-      if (options.requireDistinctArea) return null;
-    } else {
-      areas = filtered;
-    }
-  }
-  if (!areas.length) {
+  const available = loaded.areas.filter((area) => !exclude.has(area.id));
+  if (!available.length) {
     if (options.requireDistinctArea) return null;
     throw new Error('No hay áreas elegibles (cuota Sistemas de Información u otras).');
   }
+
+  const owedIds = new Set(areasStillOwed(event).map((area) => area.id));
+  const pending = available.filter((area) => owedIds.has(area.id));
   const premio = weightedPick(loaded.premios, (p) => p.cantidad_disponible);
-  const area = weightedPick(areas, (a) => a.elegibles);
-  const empleados = getDb()
-    .prepare('SELECT * FROM empleados WHERE area_id = ? AND elegible = 1')
-    .all(area.id);
-  const empleado = uniformPick(empleados);
+  if (owedIds.size) {
+    if (!pending.length) {
+      if (options.requireDistinctArea) return null;
+      throw new Error('Aún hay áreas sin su ganador y no se pueden sortear ahora.');
+    }
+    const area = uniformPick(pending);
+    const people = eligiblePeople([area.id]);
+    if (!people.length) throw new Error('No hay colaboradores elegibles en el área pendiente.');
+    const empleado = uniformPick(people);
+    return { premio, area, empleado };
+  }
+
+  const people = eligiblePeople(available.map((area) => area.id));
+  if (!people.length) {
+    if (options.requireDistinctArea) return null;
+    throw new Error('No hay colaboradores elegibles.');
+  }
+  const sizes = directionSizes();
+  const empleado = weightedPick(people, (person) => sizes.get(directionKey(person.direccion, person.area_nombre)) || 1);
+  const area = available.find((item) => item.id === empleado.area_id) || {
+    id: empleado.area_id,
+    nombre: empleado.area_nombre,
+    es_sistemas: empleado.es_sistemas,
+  };
   return { premio, area, empleado };
 }
 
@@ -218,6 +293,7 @@ function executeDrawBatch(count = 3) {
             restante: pick.premio.cantidad_disponible - 1,
           },
           area: { id: pick.area.id, nombre: pick.area.nombre, esSistemas: !!pick.area.es_sistemas },
+          direccion: { nombre: directionLabel(pick.empleado.direccion, pick.area.nombre) },
           empleado: { id: pick.empleado.id, nombre: pick.empleado.nombre },
         });
       }
@@ -270,7 +346,7 @@ function getSorteoById(sorteoId) {
   const db = getDb();
   const row = db
     .prepare(
-      `SELECT s.*, p.nombre AS premio_nombre, a.nombre AS area_nombre, e.nombre AS empleado_nombre
+      `SELECT s.*, p.nombre AS premio_nombre, a.nombre AS area_nombre, e.nombre AS empleado_nombre, e.direccion AS empleado_direccion
        FROM sorteos s
        JOIN premios p ON p.id = s.premio_id
        JOIN areas a ON a.id = s.area_id
@@ -285,6 +361,7 @@ function getSorteoById(sorteoId) {
     creadoEn: row.creado_en,
     premio: { id: row.premio_id, nombre: row.premio_nombre },
     area: { id: row.area_id, nombre: row.area_nombre },
+    direccion: { nombre: directionLabel(row.empleado_direccion, row.area_nombre) },
     empleado: { id: row.empleado_id, nombre: row.empleado_nombre },
   };
 }

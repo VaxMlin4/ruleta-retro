@@ -57,35 +57,36 @@ function assessViability({ chooseCuota = false } = {}) {
     );
   }
 
+  const otros = areas.filter((a) => a.es_sistemas !== 1).length;
+  for (const a of areas) {
+    if (a.elegibles === 0) {
+      errors.push(`Cada área necesita un ganador y ${a.nombre} no tiene colaboradores elegibles.`);
+    }
+  }
+
   let cuota = null;
   if (!sistemas) {
     warnings.push('No se detectó área Sistemas de Información; la cuota no aplica.');
     cuota = 0;
+    if (unidades < otros) {
+      errors.push(`Hacen falta premios: se necesita al menos 1 unidad por área (${otros}).`);
+    }
   } else if (sistemasElegibles < 2) {
     errors.push(
       `Área Sistemas de Información tiene solo ${sistemasElegibles} elegibles; se requieren al menos 2 para la cuota 2–3.`
     );
-  } else if (unidades < 2) {
-    errors.push('Inventario insuficiente para cumplir cuota mínima de Sistemas de Información (2).');
-  } else {
-    const maxPossible = Math.min(3, sistemasElegibles, unidades);
-    if (maxPossible < 2) {
-      errors.push('No es posible cumplir cuota Sistemas de Información 2–3 con el inventario/elegibles actuales.');
-    } else if (sistemasElegibles >= 3 && unidades >= 3) {
-      if (chooseCuota) {
-        cuota = cryptoInt(2) === 0 ? 2 : 3; // crypto elige 2 o 3
-      } else {
-        cuota = null; // se elegirá al iniciar
-      }
+  } else if (unidades < otros + 2) {
+    errors.push(
+      `Hacen falta premios: se necesitan al menos ${otros + 2} unidades para un ganador por área y 2 de Sistemas de Información.`
+    );
+  } else if (sistemasElegibles >= 3 && unidades >= otros + 3) {
+    if (chooseCuota) {
+      cuota = cryptoInt(2) === 0 ? 2 : 3;
     } else {
-      // solo 2 elegibles o inventario solo alcanza 2
-      cuota = 2;
+      cuota = null;
     }
-  }
-
-  // Áreas sin elegibles: warning only at start (they won't be in pool)
-  for (const a of areas) {
-    if (a.elegibles === 0) warnings.push(`Área sin elegibles: ${a.nombre}`);
+  } else {
+    cuota = 2;
   }
 
   return {
@@ -94,7 +95,7 @@ function assessViability({ chooseCuota = false } = {}) {
     warnings,
     cuota,
     cuotaRango:
-      sistemas && sistemasElegibles >= 3 && unidades >= 3
+      sistemas && sistemasElegibles >= 3 && unidades >= otros + 3
         ? '2 o 3 (se elige al iniciar con crypto)'
         : cuota === 2
           ? '2 (fija)'
@@ -128,7 +129,7 @@ function applyCuotaOnStart(eventId) {
     sistemasElegibles: assessment.sistemasElegibles,
     warnings: assessment.warnings,
     modelo:
-      'premio ponderado por unidades; área ponderada por elegibles (Sistemas de Información excluida al alcanzar cuota); colaborador uniforme',
+      'cada área tiene al menos un ganador; Sistemas de Información gana su cuota de 2 o 3 y no más; después, cada persona pesa según el tamaño de su dirección',
   };
   db.prepare(
     `UPDATE eventos SET estado = 'en_curso', sistemas_cuota_objetivo = ?, sistemas_ganadores = 0,

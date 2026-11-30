@@ -74,15 +74,16 @@ async function importEmpleados(buffer, options = {}) {
   const iId = headerIndex(headers, ['id', 'id empleado', 'id colaborador', 'empleado_id', 'colaborador_id', 'codigo']);
   const iNombre = headerIndex(headers, ['nombre', 'name', 'empleado', 'colaborador', 'nombre completo']);
   const iArea = headerIndex(headers, ['area', 'área', 'departamento', 'depto']);
+  const iDireccion = headerIndex(headers, ['direccion', 'direcciones']);
 
-  if (iId < 0 || iNombre < 0 || iArea < 0) {
+  if (iId < 0 || iNombre < 0 || iArea < 0 || iDireccion < 0) {
     return {
       ok: false,
       errors: [
         {
           row: 1,
           message:
-            'Encabezados requeridos: ID, Nombre, Área (se aceptan aliases). Encontrados: ' +
+            'Encabezados requeridos: ID, Nombre, Área, Dirección. Encontrados: ' +
             headers.join(', '),
         },
       ],
@@ -94,6 +95,7 @@ async function importEmpleados(buffer, options = {}) {
     id: String(r.values[iId] || '').trim(),
     nombre: String(r.values[iNombre] || '').trim(),
     area: String(r.values[iArea] || '').trim(),
+    direccion: String(r.values[iDireccion] || '').trim(),
   }));
 
   const validation = validateEmpleados(parsed);
@@ -124,8 +126,8 @@ async function importEmpleados(buffer, options = {}) {
         areaMap.set(key, areaId);
       }
       db.prepare(
-        'INSERT INTO empleados (id, nombre, area_id, elegible, atenuado) VALUES (?, ?, ?, 1, 0)'
-      ).run(e.id, e.nombre, areaMap.get(key));
+        'INSERT INTO empleados (id, nombre, area_id, direccion, elegible, atenuado) VALUES (?, ?, ?, ?, 1, 0)'
+      ).run(e.id, e.nombre, areaMap.get(key), e.direccion);
     }
 
     updateEventStateAfterImport(db);

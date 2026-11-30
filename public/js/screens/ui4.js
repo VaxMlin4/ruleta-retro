@@ -12,11 +12,11 @@ window.UI4 = {
       <div class="plinko-screen">
         <header class="plinko-head">
           <div class="plinko-prize" id="ui4-prize"></div>
-          <h1 class="plinko-question">¿QUÉ ÁREAS SERÁN LAS AFORTUNADAS?</h1>
+          <h1 class="plinko-question">¿QUÉ DIRECCIONES SERÁN LAS AFORTUNADAS?</h1>
         </header>
         <div class="plinko-viewport" id="ui4-board"></div>
         <div class="plinko-result" id="ui4-result" hidden>
-          <span>Áreas seleccionadas</span>
+          <span>Direcciones seleccionadas</span>
           <strong id="ui4-result-name"></strong>
         </div>
       </div>
@@ -37,7 +37,7 @@ window.UI4 = {
       const question = el.querySelector('.plinko-question');
       const result = el.querySelector('#ui4-result');
       const resultName = el.querySelector('#ui4-result-name');
-      question.textContent = '¿QUÉ ÁREAS SERÁN LAS AFORTUNADAS?';
+      question.textContent = '¿QUÉ DIRECCIONES SERÁN LAS AFORTUNADAS?';
       result.hidden = true;
       result.classList.remove('is-on');
       if (board._plinkoStop) board._plinkoStop();
@@ -56,23 +56,28 @@ window.UI4 = {
       const snap = app.state.snapshot || (await app.refreshSnapshot());
       if (token !== seq || app.state.abortAnim) return;
 
-      const winnerAreas = new Set(lote.map((item) => item.area && item.area.id));
+      const winnerDirs = new Set(lote.map((item) => directionId(item.direccion && item.direccion.nombre)));
       const eleg = {};
+      const names = {};
       for (const empleado of snap.empleados || []) {
-        if (empleado.elegible) eleg[empleado.area] = (eleg[empleado.area] || 0) + 1;
+        const nombre = empleado.direccion || empleado.area;
+        const id = directionId(nombre);
+        names[id] = nombre;
+        if (empleado.elegible) eleg[id] = (eleg[id] || 0) + 1;
       }
-      let areas = (snap.areas || []).map((a) => ({
-        id: a.id,
-        nombre: a.nombre,
-        dimmed: (eleg[a.nombre] || 0) <= 0 && !winnerAreas.has(a.id),
-      }));
       lote.forEach((item) => {
-        if (!areas.find((a) => a.id === item.area.id)) {
-          areas.push({ id: item.area.id, nombre: item.area.nombre, dimmed: false });
-        }
+        const nombre = item.direccion && item.direccion.nombre;
+        const id = directionId(nombre);
+        names[id] = nombre;
       });
+      let areas = Object.keys(names).map((id) => ({
+        id,
+        nombre: names[id],
+        dimmed: (eleg[id] || 0) <= 0 && !winnerDirs.has(id),
+      }));
       if (!areas.length) {
-        areas = [{ id: sorteo.area.id, nombre: sorteo.area.nombre, dimmed: false }];
+        const nombre = (sorteo.direccion && sorteo.direccion.nombre) || sorteo.area.nombre;
+        areas = [{ id: directionId(nombre), nombre, dimmed: false }];
       }
 
       await new Promise((r) => requestAnimationFrame(r));
@@ -94,12 +99,12 @@ window.UI4 = {
 
       const run = await PlinkoAnim.play(board, {
         areas,
-        winnerId: sorteo.area.id,
-        seed: sorteo.sorteoId || sorteo.secuencia || sorteo.area.id,
+        winnerId: directionId(sorteo.direccion && sorteo.direccion.nombre),
+        seed: sorteo.sorteoId || sorteo.secuencia || directionId(sorteo.direccion && sorteo.direccion.nombre),
         balls: lote.map((item) => ({
-          winnerId: item.area.id,
+          winnerId: directionId(item.direccion && item.direccion.nombre),
           color: item.color,
-          seed: item.sorteoId || item.secuencia || item.area.id,
+          seed: item.sorteoId || item.secuencia || directionId(item.direccion && item.direccion.nombre),
         })),
         layout,
         shouldAbort: () => token !== seq || !!app.state.abortAnim,
@@ -108,7 +113,7 @@ window.UI4 = {
           resultName.innerHTML = lote
             .map((item) => {
               const ink = readableInk(item.color);
-              return `<b class="plinko-area" style="background:${item.color};color:${ink};border-color:${item.color}">${escapeHtml(item.area.nombre)}</b>`;
+              return `<b class="plinko-area" style="background:${item.color};color:${ink};border-color:${item.color}">${escapeHtml(item.direccion && item.direccion.nombre)}</b>`;
             })
             .join('');
           result.hidden = false;
@@ -138,6 +143,16 @@ function readableInk(color) {
   const b = parseInt(hex.slice(4, 6), 16);
   const light = (r * 299 + g * 587 + b * 114) / 1000;
   return light > 140 ? '#241225' : '#FFF6E4';
+}
+
+function directionId(nombre) {
+  const slug = String(nombre || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return `dir-${slug || 'sin'}`;
 }
 
 function escapeHtml(s) {

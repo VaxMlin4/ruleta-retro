@@ -9,7 +9,7 @@ async function buildWinnersWorkbook() {
   const rows = db
     .prepare(
       `SELECT s.secuencia, s.creado_en, e.id AS empleado_id, e.nombre AS empleado,
-              a.nombre AS area, p.id AS premio_id, p.nombre AS premio
+              a.nombre AS area, e.direccion AS direccion, p.id AS premio_id, p.nombre AS premio
        FROM sorteos s
        JOIN empleados e ON e.id = s.empleado_id
        JOIN areas a ON a.id = s.area_id
@@ -28,6 +28,7 @@ async function buildWinnersWorkbook() {
     { header: 'ID Colaborador', key: 'empleado_id', width: 16 },
     { header: 'Colaborador', key: 'empleado', width: 32 },
     { header: 'Área', key: 'area', width: 20 },
+    { header: 'Dirección', key: 'direccion', width: 22 },
     { header: 'ID Premio', key: 'premio_id', width: 14 },
     { header: 'Premio', key: 'premio', width: 28 },
   ];

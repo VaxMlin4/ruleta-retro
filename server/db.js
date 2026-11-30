@@ -83,6 +83,11 @@ function migrate(database) {
       valor TEXT
     );
   `);
+  const cols = database.prepare('PRAGMA table_info(empleados)').all();
+  const names = cols.map((col) => col.name || col[1]);
+  if (!names.includes('direccion')) {
+    database.exec('ALTER TABLE empleados ADD COLUMN direccion TEXT');
+  }
 }
 
 function ensureDefaultEvent(database) {
