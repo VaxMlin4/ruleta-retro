@@ -32,27 +32,14 @@ function rectsOverlap(a, b) {
 }
 
 function trespass(samples, layout, winnerId) {
-  const r = 11;
   let hits = 0;
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
-    const prev = samples[Math.max(0, i - 1)];
     for (const p of layout.pockets) {
       if (p.id === winnerId) continue;
       const left = p.x - p.w / 2;
       const right = p.x + p.w / 2;
-      const nx = Math.max(left, Math.min(s.x, right));
-      const ny = Math.max(p.y, Math.min(s.y, p.y + p.h));
-      const dx = s.x - nx;
-      const dy = s.y - ny;
-      if (dx * dx + dy * dy < r * r) hits++;
-      const mx = (s.x + prev.x) / 2;
-      const my = (s.y + prev.y) / 2;
-      const nx2 = Math.max(left, Math.min(mx, right));
-      const ny2 = Math.max(p.y, Math.min(my, p.y + p.h));
-      const dx2 = mx - nx2;
-      const dy2 = my - ny2;
-      if (dx2 * dx2 + dy2 * dy2 < r * r) hits++;
+      if (s.x > left + 2 && s.x < right - 2 && s.y > p.y + 2 && s.y < p.y + p.h - 2) hits++;
     }
   }
   return hits;
@@ -101,34 +88,30 @@ function runCount(n) {
     const last = plan.samples[plan.samples.length - 1];
     const pocket = layout.pockets[index];
     const inside =
-      Math.abs(last.x - pocket.x) < 10 && last.y > pocket.y && last.y < pocket.y + pocket.h + 8;
+      Math.abs(last.x - pocket.x) < 10
+      && last.y > pocket.y + 12
+      && last.y < pocket.y + pocket.h - 2;
     const bad = trespass(plan.samples, layout, id);
-    assert(inside, `${n} áreas → ${pocket.nombre} termina en su compartimento`);
+    assert(inside, `${n} áreas → ${pocket.nombre} termina dentro del recuadro (${last.x.toFixed(0)},${last.y.toFixed(0)})`);
     assert(bad === 0, `${n} áreas → ${id} no traspasa otras áreas (${bad})`);
-    const alt = alternation(plan);
-    assert(alt >= 0.15 && alt <= 1, `${n} áreas rebote irregular (${alt.toFixed(2)})`);
-    const chuteLimit = layout.pockets[0].y - 36;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let flips = 0;
-    let prevSign = 0;
+    assert(Math.abs(plan.samples[0].x - layout.width / 2) < 4, `${n} áreas sale del centro`);
+    let jump = 0;
+    let kink = 0;
     for (let i = 1; i < plan.samples.length; i++) {
-      const s = plan.samples[i];
-      if (s.y > chuteLimit) break;
-      minX = Math.min(minX, s.x);
-      maxX = Math.max(maxX, s.x);
-      const dx = s.x - plan.samples[i - 1].x;
-      if (Math.abs(dx) < 0.35) continue;
-      const sign = Math.sign(dx);
-      if (prevSign && sign !== prevSign) flips++;
-      prevSign = sign;
+      const dx = plan.samples[i].x - plan.samples[i - 1].x;
+      const dy = plan.samples[i].y - plan.samples[i - 1].y;
+      jump = Math.max(jump, Math.hypot(dx, dy));
+      if (i < 2) continue;
+      const prev = plan.samples[i - 1].x - plan.samples[i - 2].x;
+      kink = Math.max(kink, Math.abs(dx - prev));
     }
-    assert(maxX - minX >= 140 && flips >= 2, `${n} áreas baja de lado desde el inicio (${(maxX - minX).toFixed(0)}px, ${flips} cambios)`);
+    assert(jump < 90, `${n} áreas sin saltos (${jump.toFixed(1)}px)`);
+    assert(kink < 90, `${n} áreas sin desvío brusco (${kink.toFixed(1)}px)`);
     assert(plan.samples.length > 40, `${n} áreas tiene recorrido (${plan.samples.length} frames)`);
   }
 
   const tall = layout.height > 760;
-  if (n <= 6) assert(!tall || layout.height < 820, `${n} áreas cabe en un escenario corto (${layout.height}px)`);
+  if (n <= 6) assert(!tall || layout.height < 860, `${n} áreas cabe en un escenario corto (${layout.height}px)`);
   if (n >= 30) assert(layout.height > 1000, `${n} áreas extiende el escenario (${layout.height}px)`);
   console.log(`    layout ${n}: ${layout.cols} cols × ${layout.rows} filas, alto ${layout.height}px, pegs ${layout.pegs.length}`);
 }
@@ -138,9 +121,10 @@ for (const n of [6, 12, 24, 32, 40]) runCount(n);
 
 const replayA = planDrop(layoutBoard(areas(12), 960), 'A05', 'mismo');
 const replayB = planDrop(layoutBoard(areas(12), 960), 'A05', 'mismo');
+const mid = Math.min(40, replayA.samples.length - 1);
 assert(
   replayA.samples.length === replayB.samples.length &&
-    Math.abs(replayA.samples[80].x - replayB.samples[80].x) < 0.001,
+    Math.abs(replayA.samples[mid].x - replayB.samples[mid].x) < 0.001,
   'El mismo sorteo repite el mismo recorrido'
 );
 

@@ -1,4 +1,5 @@
 /* global VinylAnim, AppFlow */
+//UI3 es la pantalla de ruleta del sorteo
 window.UI3 = {
   create(root, app) {
     const el = document.createElement('section');
@@ -45,7 +46,8 @@ window.UI3 = {
       const question = el.querySelector('#ui3-question');
       question.textContent = '¿QUÉ PREMIOS SALDRÁN?';
       const snap = app.state.snapshot || (await app.refreshSnapshot());
-      const prizes = wheelPrizes(snap.premios || [], lote);
+      const stock = roundStock(snap.premios || [], lote);
+      const prizes = buildWheel(stock);
       const picks = el.querySelector('#ui3-picks');
       const inks = ['#241225', '#241225', '#FFE5B8'];
       picks.innerHTML = lote
@@ -60,7 +62,9 @@ window.UI3 = {
       for (let i = 0; i < lote.length; i += 1) {
         if (app.state.abortAnim) return;
         question.textContent = '¿QUÉ PREMIOS SALDRÁN?';
-        const winnerId = prizeKey(lote[i].premio && lote[i].premio.nombre);
+        const winnerName = lote[i].premio && lote[i].premio.nombre;
+        const winnerId = prizeKey(winnerName);
+        ensureOnWheel(prizes, stock, winnerId, winnerName);
         const zoom = i === 0 ? 'in' : i === 2 ? 'out' : 'hold';
         const direction = i % 2 === 0 ? -1 : 1;
         let spent = Promise.resolve();
@@ -72,14 +76,19 @@ window.UI3 = {
             box.innerHTML = `<span>${esc(lote[i].premio.nombre)}</span>`;
           }
           question.textContent = lote[i].premio.nombre;
-          const result = spendPrize(el, lote[i].premio && lote[i].premio.nombre);
-          if (result.emptied) {
-            const row = prizes.find((prize) => prize.id === winnerId);
-            if (row) row.agotado = true;
+          const result = spendPrize(el, winnerName);
+          const finished = noteSpend(stock, winnerId);
+          if (finished) {
+            const stillComing = lote.slice(i + 1).some((item) => prizeKey(item.premio && item.premio.nombre) === winnerId);
+            if (!stillComing) replaceSpent(prizes, stock, winnerId);
+            else {
+              const row = prizes.find((prize) => prize.id === winnerId);
+              if (row) row.agotado = true;
+            }
             VinylAnim.markSpent(host, winnerId);
           }
           spent = result.done;
-        }, { duration: i === 0 ? 6.2 : 5.1, spins: 4, zoom, direction });
+        }, { duration: i === 0 ? 2 : 2, spins: 2, zoom, direction }); //tiempo de giro 3.4 primer giro, 3.5 son los giros 2 y 3, 3 vueltas extras que da el disco
         if (app.state.abortAnim) return;
         await spent;
         await wait(i === lote.length - 1 ? 500 : 350);
@@ -112,13 +121,64 @@ function prizeKey(nombre) {
   return normName(nombre) || 'premio';
 }
 
-function wheelPrizes(premios, lote) {
-  return roundStock(premios, lote).map((row) => ({
+const WHEEL_SLOTS = 8;
+
+function toWheelPrize(row) {
+  return {
     id: prizeKey(row.nombre),
     nombre: row.nombre,
-    pinned: row.enSorteo,
+    pinned: !!row.enSorteo,
     agotado: row.disponible <= 0,
-  }));
+  };
+}
+
+function takeSpread(list, count) {
+  if (list.length <= count) return list.slice();
+  const step = list.length / count;
+  const picked = [];
+  for (let i = 0; i < count; i += 1) {
+    picked.push(list[Math.min(list.length - 1, Math.floor(i * step))]);
+  }
+  return picked;
+}
+
+function buildWheel(rows) {
+  const live = rows.filter((row) => row.disponible > 0);
+  const pinned = live.filter((row) => row.enSorteo);
+  const rest = live.filter((row) => !row.enSorteo);
+  const room = Math.max(0, WHEEL_SLOTS - pinned.length);
+  return [...pinned, ...takeSpread(rest, room)].map(toWheelPrize);
+}
+
+function ensureOnWheel(shown, rows, winnerId, nombre) {
+  if (shown.some((prize) => prize.id === winnerId && !prize.agotado)) return;
+  const row = rows.find((item) => prizeKey(item.nombre) === winnerId && item.disponible > 0);
+  const prize = row
+    ? toWheelPrize(row)
+    : { id: winnerId, nombre: nombre || 'Premio', pinned: true, agotado: false };
+  const slot = shown.findIndex((item) => item.agotado);
+  if (slot >= 0) shown.splice(slot, 1, prize);
+  else shown.push(prize);
+}
+
+function noteSpend(rows, winnerId) {
+  const row = rows.find((item) => prizeKey(item.nombre) === winnerId);
+  if (!row) return false;
+  row.disponible = Math.max(0, row.disponible - 1);
+  return row.disponible <= 0;
+}
+
+function replaceSpent(shown, rows, spentId) {
+  const used = new Set(shown.filter((prize) => prize.id !== spentId && !prize.agotado).map((prize) => prize.id));
+  const next = rows.find((row) => row.disponible > 0 && !used.has(prizeKey(row.nombre)));
+  const slot = shown.findIndex((prize) => prize.id === spentId);
+  if (!next) {
+    if (slot >= 0) shown[slot].agotado = true;
+    return;
+  }
+  const prize = toWheelPrize(next);
+  if (slot >= 0) shown.splice(slot, 1, prize);
+  else shown.push(prize);
 }
 
 function esc(s) {
@@ -191,8 +251,11 @@ function roundStock(premios, lote) {
 function paintBoards(root, premios, lote) {
   const rows = roundStock(premios, lote).filter((row) => row.disponible > 0);
   const total = rows.reduce((sum, row) => sum + row.disponible, 0);
-  fillBoard(root.querySelector('#ui3-board-left'), rows, total);
-  fillBoard(root.querySelector('#ui3-board-right'), rows, total);
+  const left = [];
+  const right = [];
+  rows.forEach((row, index) => (index % 2 === 0 ? left : right).push(row));
+  fillBoard(root.querySelector('#ui3-board-left'), left, total);
+  fillBoard(root.querySelector('#ui3-board-right'), right, total);
 }
 
 function spendPrize(root, nombre) {
@@ -215,28 +278,13 @@ function spendPrize(root, nombre) {
       row.classList.add('is-out');
       window.setTimeout(() => row.classList.add('is-struck'), 700);
       window.setTimeout(() => row.classList.add('is-gone'), 1500);
-      window.setTimeout(() => {
-        row.remove();
-        trimBoardRoll(board);
-      }, 1950);
+      window.setTimeout(() => row.remove(), 2000);
     });
   });
   return {
     emptied,
     done: new Promise((resolve) => window.setTimeout(resolve, emptied ? 2100 : 0)),
   };
-}
-
-function trimBoardRoll(board) {
-  const win = board.querySelector('.prize-board-window');
-  const track = board.querySelector('.prize-board-track');
-  const list = board.querySelector('.prize-board-list');
-  if (!win || !track || !list) return;
-  if (list.scrollHeight <= win.clientHeight + 6) {
-    track.querySelectorAll('.prize-board-list[aria-hidden="true"]').forEach((clone) => clone.remove());
-    track.classList.remove('is-rolling');
-    track.style.animationDuration = '';
-  }
 }
 
 function fillBoard(host, items, total) {

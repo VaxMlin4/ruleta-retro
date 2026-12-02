@@ -1088,7 +1088,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .plinko-trail {
   position: absolute;
   inset: 0;
-  z-index: 5;
+  z-index: 3;
   pointer-events: none;
 }
 .plinko-trail i {
@@ -1102,11 +1102,15 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   background: rgba(255, 214, 140, 0.8);
   box-shadow: 0 0 8px rgba(255, 195, 84, 0.7);
 }
-.plinko-ball.is-behind,
 .plinko-trail.is-behind { z-index: 3; }
-.plinko-ball {
+.plinko-pocket.is-win .pocket-name {
+  justify-content: flex-start;
+  padding-top: 1px;
+}
+.plinko-ball,
+.plinko-ball.is-in {
   position: absolute;
-  z-index: 6;
+  z-index: 3;
   border-radius: 50%;
   background:
     radial-gradient(circle at 32% 28%, #fff 0 7%, #ffe7b0 16%, #e2a84a 46%, #a56b22 74%, #5c3a16 100%);
@@ -1396,7 +1400,8 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .celeb-card .prize-line, .celeb-card .area-line {
   font-size: 1.05rem;
-  color: var(--draw-color, var(--gold));
+  color: var(--draw-ink, var(--draw-color, var(--gold)));
+  text-shadow: 0 1px 0 rgba(20, 8, 16, 0.55);
   margin: 0.3rem 0;
 }
 .celeb-next {
@@ -1422,7 +1427,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   box-shadow: 0 0 12px rgba(255, 195, 84, 0.75);
 }
 .celeb-meter.is-run > span {
-  animation: celeb-fill var(--celeb-wait, 2.2s) linear forwards;
+  animation: celeb-fill var(--celeb-wait, 9s) linear forwards;
 }
 @keyframes celeb-fill {
   from { width: 0; }

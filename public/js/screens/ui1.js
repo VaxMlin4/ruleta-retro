@@ -1,4 +1,5 @@
 /* global API, gsap */
+//UI1 es la pantalla de inicio del sorteo
 window.UI1 = {
   create(root, app) {
     const el = document.createElement('section');

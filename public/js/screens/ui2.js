@@ -1,4 +1,5 @@
 /* global gsap, VinylAnim */
+//UI2 es la pantalla de inicio del sorteo
 window.UI2 = {
   create(root, app) {
     const el = document.createElement('section');

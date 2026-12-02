@@ -1,4 +1,5 @@
 /* global PlinkoAnim, AppFlow, gsap */
+//UI4 es la pantalla de las pelotas de plinko
 window.UI4 = {
   create(root, app) {
     const el = document.createElement('section');
@@ -101,10 +102,10 @@ window.UI4 = {
         areas,
         winnerId: directionId(sorteo.direccion && sorteo.direccion.nombre),
         seed: sorteo.sorteoId || sorteo.secuencia || directionId(sorteo.direccion && sorteo.direccion.nombre),
-        balls: lote.map((item) => ({
+        balls: lote.map((item,index) => ({
           winnerId: directionId(item.direccion && item.direccion.nombre),
           color: item.color,
-          seed: item.sorteoId || item.secuencia || directionId(item.direccion && item.direccion.nombre),
+          seed: `${item.sorteoId || item.secuencia || 'ball'}-${index}-${item.color}`,
         })),
         layout,
         shouldAbort: () => token !== seq || !!app.state.abortAnim,

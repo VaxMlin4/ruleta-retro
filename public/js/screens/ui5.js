@@ -1,4 +1,5 @@
 /* global SlotAnim, AppFlow */
+//UI5 es la pantalla de la ruleta de los nombres de los colaboradores seleccionados
 window.UI5 = {
   create(root, app) {
     const el = document.createElement('section');

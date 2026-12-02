@@ -350,9 +350,11 @@
     const stops = columns.map((col) => Math.max(0, col.length - 1));
     const start = Math.min(2, prefixEnd);
     const positions = columns.map(() => start);
-    const syncMs = 2100;
-    const easeMs = 700;
-    const holdMs = 280;
+    //cambiar la velocidad de la seleccion de los nombres en la UI5
+    const syncMs = 1000;//tiempo de seleccion de los nombres en la UI5 (1 segundo), mientras bajan los segundos
+    const easeMs = 300;//frenado de los nombres en la UI5 (0.3 segundos)
+    const holdMs = 280;//pausa corta entre las columnas de los nombres
+    //1000 baja, 300 frenado, 280 pausa entre columnas
     const travel = Math.max(0, prefixEnd - start);
     const speed = travel > 0 ? (0.88 * travel) / (0.72 * (syncMs / 1000)) : 10;
 

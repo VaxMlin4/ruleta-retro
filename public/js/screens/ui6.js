@@ -1,4 +1,5 @@
 /* global CelebrationAnim */
+//UI6 es la pantalla de la celebración de los ganadores
 window.UI6 = {
   create(root, app) {
     const el = document.createElement('section');
@@ -50,7 +51,7 @@ window.UI6 = {
       cards.dataset.count = String(lote.length);
       cards.innerHTML = lote
         .map(
-          (item) => `<article class="glow-card celeb-card" style="--draw-color:${item.color}">
+          (item) => `<article class="glow-card celeb-card" style="--draw-color:${item.color};--draw-ink:${celebInk(item.color)}">
             <p class="eyebrow">¡Felicidades!</p>
             <p class="winner-name">${escapeHtml(item.empleado && item.empleado.nombre)}</p>
             <p class="area-line">Dirección: ${escapeHtml(item.direccion && item.direccion.nombre)}</p>
@@ -68,7 +69,7 @@ window.UI6 = {
       const next = el.querySelector('#ui6-next');
       const meter = el.querySelector('#ui6-meter');
       const btn = el.querySelector('#ui6-continue');
-      const hold = 2200;
+      const hold = 10000;
       next.hidden = !marathon;
       meter.hidden = !marathon;
       next.textContent = last
@@ -88,6 +89,12 @@ window.UI6 = {
     return { el, onShow };
   },
 };
+
+function celebInk(color) {
+  const hex = String(color || '').trim().toUpperCase();
+  if (hex === '#912C70') return '#F6D4EC';
+  return color || '#FFE5B8';
+}
 
 function escapeHtml(s) {
   return String(s || '')

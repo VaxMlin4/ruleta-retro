@@ -1,7 +1,7 @@
 /* global gsap */
 /**
  * Tablero vertical tipo Plinko / pinball.
- * El recorrido es solo visual: el área ganadora ya viene del motor.
+ 
  */
 (function () {
   const CFG = {
@@ -589,425 +589,148 @@
     const samples = [];
     const hits = [];
     const laneN = Number.isFinite(lane) ? lane : 0;
-    const restShift = clamp(laneN * 0.34, -(winner.mouth / 2 - CFG.ballR - 4), winner.mouth / 2 - CFG.ballR - 4);
-    const restX = winner.x + restShift;
-    const restY = winner.y + CFG.ballR + 8;
-    const step = 10;
-    const baseMoves = [[1, 0], [0, 1], [1, 1], [2, 1], [1, 2], [3, 1], [2, -1]];
-    const moves = [];
-    for (const move of baseMoves) {
-      moves.push(move, [-move[0], move[1]], [move[0], -move[1]], [-move[0], -move[1]]);
-    }
+    const restX = clamp(
+      winner.x + laneN * 0.55,
+      winner.x - Math.max(4, winner.mouth / 2 - CFG.ballR - 4),
+      winner.x + Math.max(4, winner.mouth / 2 - CFG.ballR - 4)
+    );
+    const restY = clamp(
+      winner.y + winner.h - CFG.ballR - 14,
+      winner.y + CFG.ballR + 10,
+      winner.y + winner.h - CFG.ballR - 8
+    );
+    const chuteX = layout.width / 2;
+    const chuteTop = 10;
+    const chuteOut = 48;
+    const pad = CFG.ballR + 16;
 
-    function key(px, py) {
-      return px + ',' + py;
-    }
+    const phase = rng() * Math.PI * 2;
+    const waveAmp = 6 + rng() * 10;
+    const waveLen = 30 + rng() * 22;
+    const swingBias = (rng() - 0.5) * (36 + Math.abs(laneN) * 0.2);
+    const preferSide = Math.sign(laneN) || (rng() < 0.5 ? -1 : 1);
+    const sideOf = new Map();
+    let prevGuide = chuteX;
+    const blockers = layout.pockets
+      .filter((pocket) => pocket.id !== winner.id)
+      .slice()
+      .sort((a, b) => a.y - b.y || a.x - b.x);
 
-    function openCell(nx, ny) {
-      if (nx < 18 || nx > layout.width - 18 || ny < 8 || ny > layout.height - 8) return false;
-      for (const peg of layout.pegs) {
-        if (Math.hypot(nx - peg.x, ny - peg.y) < CFG.ballR + peg.r - 2) return false;
+    function guideX(y) {
+      const arrive = winner.y - 42;
+      const t = clamp((y - chuteOut) / Math.max(1, arrive - chuteOut), 0, 1);
+      const ease = t * t * (3 - 2 * t);
+      let x = chuteX + (restX - chuteX) * ease;
+      if (y < winner.y - 50) {
+        x += Math.sin((y - chuteOut) / waveLen + phase) * waveAmp;
+        const mid = 1 - Math.abs(t - 0.42) / 0.42;
+        if (mid > 0) x += swingBias * mid * mid;
       }
+      for (const pocket of blockers) {
+        const left = pocket.x - pocket.w / 2 - pad;
+        const right = pocket.x + pocket.w / 2 + pad;
+        if (x <= left || x >= right) continue;
+        const lead = 180;
+        const top = pocket.y - (CFG.ballR + 10);
+        const bottom = pocket.y + pocket.h + CFG.ballR + 14;
+        const start = Math.max(chuteOut, top - lead);
+        const end = bottom + lead;
+        if (y < start || y > end) continue;
+        if (!sideOf.has(pocket.id)) {
+          const natural = x <= pocket.x ? -1 : 1;
+          sideOf.set(pocket.id, natural === preferSide || Math.abs(x - pocket.x) < 10 ? preferSide : natural);
+        }
+        const side = sideOf.get(pocket.id);
+        const exit = side < 0 ? left : right;
+        let weight;
+        if (y >= top && y <= bottom) weight = 1;
+        else if (y < top) weight = clamp((y - start) / Math.max(1, top - start), 0, 1);
+        else weight = clamp((end - y) / Math.max(1, end - bottom), 0, 1);
+        const eased = weight * weight * (3 - 2 * weight);
+        x += (exit - x) * eased;
+      }
+      if (y >= winner.y - 16) {
+        const back = x + clamp(restX - x, -10, 10);
+        let blocked = false;
+        for (const pocket of blockers) {
+          const left = pocket.x - pocket.w / 2 - pad;
+          const right = pocket.x + pocket.w / 2 + pad;
+          if (back > left && back < right && y > pocket.y - 8 && y < pocket.y + pocket.h + 8) blocked = true;
+        }
+        if (!blocked) x = back;
+      }
+      x = prevGuide + clamp(x - prevGuide, -11, 11);
+      prevGuide = x;
+      return clamp(x, 22, layout.width - 22);
+    }
+
+    function slidePegs(px, py) {
+      let hitPeg = 0;
+      for (let n = 0; n < 5; n += 1) {
+        let worst = null;
+        for (const peg of layout.pegs) {
+          const dx = px - peg.x;
+          const dy = py - peg.y;
+          const min = CFG.ballR + peg.r + 1.2;
+          const dist = Math.hypot(dx, dy);
+          if (dist >= min) continue;
+          const pen = min - dist;
+          if (!worst || pen > worst.pen) worst = { dx, dy, dist, pen, peg };
+        }
+        if (!worst) break;
+        const dir = Math.abs(worst.dx) > 0.3 ? Math.sign(worst.dx) : (px < restX ? -1 : 1);
+        const push = Math.min(worst.pen + 0.8, 12);
+        px += dir * push;
+        if (worst.dy < 2) py += 1.2;
+        hitPeg = worst.peg.i + 1;
+      }
+      return { x: px, y: py, peg: hitPeg ? hitPeg - 1 : 0 };
+    }
+
+    function outsideForeign(px, py) {
       for (const pocket of layout.pockets) {
         if (pocket.id === winner.id) continue;
-        const left = pocket.x - pocket.w / 2 - 14;
-        const right = pocket.x + pocket.w / 2 + 14;
-        if (nx > left && nx < right && ny > pocket.y - 12 && ny < pocket.y + pocket.h + 12) return false;
-      }
-      return true;
-    }
-
-    function fieldFrom(goalX, goalY) {
-      const gx = clamp(Math.round(goalX / step) * step, 20, layout.width - 20);
-      const gy = Math.round(goalY / step) * step;
-      const start = openCell(gx, gy) ? [gx, gy] : [gx, gy + step];
-      const dist = new Map();
-      const queue = [start];
-      dist.set(key(start[0], start[1]), 0);
-      let head = 0;
-      while (head < queue.length && head < 8000) {
-        const [cx, cy] = queue[head];
-        head += 1;
-        const base = dist.get(key(cx, cy));
-        for (const move of moves) {
-          const nx = cx + move[0] * step;
-          const ny = cy + move[1] * step;
-          const id = key(nx, ny);
-          if (dist.has(id) || !openCell(nx, ny)) continue;
-          dist.set(id, base + 1);
-          queue.push([nx, ny]);
-        }
-      }
-      return dist;
-    }
-
-    function nearest(dist, px, py) {
-      let best = null;
-      let score = 1e9;
-      dist.forEach((value, id) => {
-        const parts = id.split(',');
-        const cx = Number(parts[0]);
-        const cy = Number(parts[1]);
-        const gap = Math.abs(cx - px) + Math.abs(cy - py);
-        if (gap < score) {
-          score = gap;
-          best = [cx, cy, value];
-        }
-      });
-      return best;
-    }
-
-    const home = fieldFrom(restX, restY);
-    let swingX = layout.width * 0.5;
-    if (Math.abs(restX - layout.width / 2) < 90) swingX = rng() < 0.5 ? layout.width * 0.24 : layout.width * 0.76;
-    else swingX = restX < layout.width / 2 ? layout.width * 0.78 : layout.width * 0.22;
-
-    let here = nearest(home, layout.width / 2, 28);
-    const route = here ? [{ x: here[0], y: here[1] }] : [{ x: layout.width / 2, y: 24 }];
-    let dir = Math.sign(swingX - route[0].x) || 1;
-    let phase = 1;
-    let guard = 0;
-    let legStart = 0;
-    while (here && here[2] > 0 && guard < 90) {
-      guard += 1;
-      if (phase === 1 && (Math.abs(here[0] - swingX) < 40 || here[1] > 180)) {
-        phase = 2;
-        dir = -dir;
-        legStart = route.length - 1;
-      }
-      if (phase === 2 && here[1] > winner.y - 70) break;
-      let pick = null;
-      for (const move of moves) {
-        const nx = here[0] + move[0] * step;
-        const ny = here[1] + move[1] * step;
-        const next = home.get(key(nx, ny));
-        if (next == null) continue;
-        const drop = ny - here[1];
-        const vx = Math.sign(nx - here[0]) || dir;
-        if (phase === 1) {
-          if (drop < 8) continue;
-          const toward = Math.abs(swingX - here[0]) - Math.abs(swingX - nx);
-          const score = drop * 2 + toward * 4 + Math.abs(nx - here[0]) + rng() * 4;
-          if (!pick || score > pick.score) pick = { nx, ny, next, score, vx };
-        } else if (drop >= 8 && vx === dir && next <= here[2] + 2) {
-          const score = drop * 4 + Math.abs(nx - here[0]) * 2 + (next < here[2] ? 10 : 0) + rng() * 3;
-          if (!pick || score > pick.score) pick = { nx, ny, next, score, vx };
-        }
-      }
-      if (!pick && phase === 2) {
-        for (const move of moves) {
-          const nx = here[0] + move[0] * step;
-          const ny = here[1] + move[1] * step;
-          const next = home.get(key(nx, ny));
-          if (next == null || next >= here[2] || ny + 1 < here[1]) continue;
-          const vx = Math.sign(nx - here[0]) || -dir;
-          const score = (here[2] - next) * 5 + Math.max(0, ny - here[1]) * 2;
-          if (!pick || score > pick.score) pick = { nx, ny, next, score, vx };
-        }
-        if (pick) dir = pick.vx;
-      }
-      if (!pick) break;
-      const anchor = route[legStart] || route[0];
-      if (phase === 2 && Math.hypot(here[0] - anchor.x, here[1] - anchor.y) > 48) {
-        dir = -dir;
-        legStart = route.length;
-      }
-      here = [pick.nx, pick.ny, pick.next];
-      route.push({ x: pick.nx, y: pick.ny });
-    }
-    let guard2 = 0;
-    let finishDir = -dir || 1;
-    let finishAnchor = route[route.length - 1];
-    while (here && here[2] > 0 && guard2 < 50) {
-      guard2 += 1;
-      if (Math.hypot(here[0] - finishAnchor.x, here[1] - finishAnchor.y) > 46) {
-        finishDir = -finishDir;
-        finishAnchor = { x: here[0], y: here[1] };
-      }
-      let pick = null;
-      for (const move of moves) {
-        const nx = here[0] + move[0] * step;
-        const ny = here[1] + move[1] * step;
-        const next = home.get(key(nx, ny));
-        if (next == null || next >= here[2]) continue;
-        const drop = ny - here[1];
-        const vx = Math.sign(nx - here[0]) || finishDir;
-        const score = (here[2] - next) * 6 + drop * 3 + (vx === finishDir ? 16 : 0);
-        if (!pick || score > pick.score) pick = { nx, ny, next, score };
-      }
-      if (!pick) break;
-      here = [pick.nx, pick.ny, pick.next];
-      route.push({ x: pick.nx, y: pick.ny });
-    }
-    const tail = route[route.length - 1];
-    if (tail && Math.hypot(tail.x - restX, tail.y - restY) < 28) route.push({ x: restX, y: restY });
-
-    function segmentClear(a, b) {
-      const dist = Math.hypot(b.x - a.x, b.y - a.y);
-      const n = Math.max(1, Math.ceil(dist / 4));
-      for (let i = 0; i <= n; i += 1) {
-        const t = i / n;
-        if (!openCell(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false;
-      }
-      return true;
-    }
-
-    function rayHit(x, y, dirX, dirY, ignore) {
-      const len = Math.hypot(dirX, dirY) || 1;
-      const ux = dirX / len;
-      const uy = dirY / len;
-      if (ignore != null) {
-        const left = layout.pegs.find((peg) => peg.i === ignore);
-        if (left) {
-          const ox = x - left.x;
-          const oy = y - left.y;
-          if (ox * ux + oy * uy < 1) return null;
-        }
-      }
-      for (let travel = 8; travel <= 170; travel += 4) {
-        const px = x + ux * travel;
-        const py = y + uy * travel;
-        if (px < 20 || px > layout.width - 20 || py > layout.height - 10) return null;
-        let blocked = false;
-        for (const pocket of layout.pockets) {
-          if (pocket.id === winner.id) continue;
-          const left = pocket.x - pocket.w / 2 - 12;
-          const right = pocket.x + pocket.w / 2 + 12;
-          if (px > left && px < right && py > pocket.y - 10 && py < pocket.y + pocket.h + 10) blocked = true;
-        }
-        if (blocked) return null;
-        for (const peg of layout.pegs) {
-          if (ignore != null && peg.i === ignore) continue;
-          const rad = CFG.ballR + peg.r - 1.05;
-          if (Math.hypot(px - peg.x, py - peg.y) > rad) continue;
-          let lo = Math.max(0, travel - 4);
-          let hi = travel;
-          for (let k = 0; k < 6; k += 1) {
-            const mid = (lo + hi) / 2;
-            const qx = x + ux * mid;
-            const qy = y + uy * mid;
-            if (Math.hypot(qx - peg.x, qy - peg.y) <= rad) hi = mid;
-            else lo = mid;
-          }
-          return {
-            touch: { x: x + ux * lo, y: y + uy * lo, peg: peg.i },
-            t: lo,
-          };
+        const left = pocket.x - pocket.w / 2 - pad;
+        const right = pocket.x + pocket.w / 2 + pad;
+        if (px > left && px < right && py > pocket.y - 2 && py < pocket.y + pocket.h + 2) {
+          return Math.abs(px - left) <= Math.abs(px - right) ? left : right;
         }
       }
       return null;
     }
 
-    function cutsOther(a, b, skipA, skipB) {
-      const dist = Math.hypot(b.x - a.x, b.y - a.y);
-      const n = Math.max(1, Math.ceil(dist / 3));
-      for (let i = 1; i < n; i += 1) {
-        const t = i / n;
-        const px = a.x + (b.x - a.x) * t;
-        const py = a.y + (b.y - a.y) * t;
-        for (const peg of layout.pegs) {
-          if (peg.i === skipA || peg.i === skipB) continue;
-          if (Math.hypot(px - peg.x, py - peg.y) < CFG.ballR + peg.r - 1.5) return true;
-        }
-      }
-      return false;
+    const marks = [
+      { x: chuteX, y: chuteTop },
+      { x: chuteX, y: 28 },
+      { x: chuteX, y: chuteOut },
+    ];
+    let x = chuteX;
+    let y = chuteOut;
+    let guard = 0;
+    while (guard < 420 && y < restY - 1) {
+      guard += 1;
+      const ny = Math.min(restY, y + 7);
+      const gx = guideX(ny);
+      let nx = gx;
+      let peg = 0;
+      const slid = slidePegs(nx, ny);
+      nx = slid.x;
+      let yy = Math.max(y + 4, Math.min(restY, slid.y));
+      peg = slid.peg;
+      const escape = outsideForeign(nx, yy);
+      if (escape != null) nx = x + clamp(escape - x, -10, 10);
+      nx = clamp(nx, 20, layout.width - 20);
+      if (yy < y + 3) yy = y + 3;
+      if (yy > restY) yy = restY;
+      marks.push({ x: nx, y: yy, peg });
+      x = nx;
+      y = yy;
     }
 
-    const mood = rng();
-    const steep = rng() < 0.5;
-    const awayCap = 22 + Math.floor(rng() * 28);
-    const openAway = rng() < 0.55;
-
-    function castBounce(x, y, dir, ignore) {
-      const toward = dir === (Math.sign(restX - x) || dir);
-      const needX = Math.abs(restX - x);
-      const far = toward && needX > 80;
-      function search(minDeg, maxDeg, step, capAway) {
-        let best = null;
-        for (let deg = minDeg; deg <= maxDeg; deg += step) {
-          const rad = (deg * Math.PI) / 180;
-          const hit = rayHit(x, y, dir * Math.sin(rad), Math.cos(rad), ignore);
-          if (!hit || hit.t < 12 || hit.t > 160) continue;
-          if (cutsOther({ x, y }, hit.touch, ignore, hit.touch.peg)) continue;
-          const peg = layout.pegs.find((item) => item.i === hit.touch.peg);
-          if (!peg) continue;
-          const nx = hit.touch.x - peg.x;
-          const ny = hit.touch.y - peg.y;
-          const nlen = Math.hypot(nx, ny) || 1;
-          const outDir = Math.sign(nx) || dir;
-          let leaves = false;
-          for (let leave = 16; leave <= 78; leave += 8) {
-            const lr = (leave * Math.PI) / 180;
-            const dx = outDir * Math.sin(lr);
-            const dy = Math.cos(lr);
-            if ((nx * dx + ny * dy) / nlen > 0.25) leaves = true;
-          }
-          if (!leaves) continue;
-          if (!toward && capAway && hit.t > awayCap) continue;
-          const closer = Math.abs(restX - x) - Math.abs(restX - hit.touch.x);
-          if (toward && closer < -8 && needX > 40) continue;
-          let score = rng() * 14 + closer * 1.6;
-          if (toward) score += steep ? 36 - Math.abs(hit.t - 44) : hit.t * (far ? 0.55 : 0.35);
-          else score += awayCap - Math.abs(hit.t - awayCap * 0.55);
-          if (!best || score > best.score) best = hit;
-        }
-        return best;
-      }
-      const minDeg = steep ? 16 : far ? 36 : 14;
-      const maxDeg = steep ? 62 : far ? 82 : 72;
-      const found = search(minDeg, maxDeg, steep ? 7 : 5, true);
-      if (found) return found;
-      return search(14, 76, 6, false);
-    }
-
-    function bounceFrom(startX, firstDir) {
-      let x = clamp(startX, 80, layout.width - 80);
-      let y = route[0].y;
-      let dir = firstDir || Math.sign(restX - x) || 1;
-      let prevPeg = null;
-      const path = [{ x, y }];
-      let guard = 0;
-      while (guard < 48 && y < restY + 8) {
-        if (y > winner.y - 4 && Math.abs(x - restX) < winner.mouth / 2) break;
-        guard += 1;
-        const hit = castBounce(x, y, dir, prevPeg) || castBounce(x, y, -dir, prevPeg);
-        if (!hit) break;
-        const peg = layout.pegs.find((item) => item.i === hit.touch.peg);
-        const out = Math.sign(hit.touch.x - (peg ? peg.x : x)) || -Math.sign(hit.touch.x - x) || dir;
-        path.push(hit.touch);
-        prevPeg = hit.touch.peg;
-        x = hit.touch.x;
-        y = hit.touch.y;
-        dir = out || 1;
-      }
-      return { path, x, y, hits: path.filter((mark) => mark.peg).length, prevPeg };
-    }
-
-    function closeRun(run) {
-      const path = run.path.map((point) => ({ x: point.x, y: point.y, peg: point.peg }));
-      let x = run.x;
-      let y = run.y;
-      const hits = run.hits;
-      if (hits >= 4 && Math.abs(x - restX) < winner.mouth / 2 + 18 && y < restY) {
-        let guardD = 0;
-        while (guardD < 24 && y < restY - 4) {
-          guardD += 1;
-          const ny = Math.min(restY, y + 18);
-          const nx = x + (restX - x) * 0.35;
-          if (!segmentClear({ x, y }, { x: nx, y: ny })) break;
-          path.push({ x: nx, y: ny });
-          x = nx;
-          y = ny;
-        }
-      }
-      if (hits >= 3 && !segmentClear(path[path.length - 1], { x: restX, y: restY })) {
-        let guardF = 0;
-        while (guardF < 24 && Math.hypot(restX - x, restY - y) > 12) {
-          guardF += 1;
-          const dx = restX - x;
-          const dy = Math.max(8, restY - y);
-          const dist = Math.hypot(dx, dy) || 1;
-          const options = [
-            [x + (dx / dist) * 18, y + (dy / dist) * 18],
-            [x + (dx / dist) * 10, y + (dy / dist) * 10],
-            [x + Math.sign(dx) * 22, y + 14],
-            [x - Math.sign(dx || 1) * 22, y + 14],
-            [x + Math.sign(dx) * 36, y + 10],
-            [x, y + 16],
-          ];
-          let moved = false;
-          for (const [nx, ny] of options) {
-            if (!segmentClear({ x, y }, { x: nx, y: ny })) continue;
-            path.push({ x: nx, y: ny });
-            x = nx;
-            y = ny;
-            moved = true;
-            break;
-          }
-          if (!moved) break;
-        }
-      }
-      if (hits >= 4 && Math.hypot(restX - x, restY - y) > 12 && Math.hypot(restX - x, restY - y) < 170) {
-        let here = nearest(home, x, y);
-        let guardT = 0;
-        while (here && here[2] > 0 && guardT < 40) {
-          guardT += 1;
-          let pick = null;
-          const prev = path[path.length - 1];
-          for (const move of moves) {
-            const nx = here[0] + move[0] * step;
-            const ny = here[1] + move[1] * step;
-            const next = home.get(key(nx, ny));
-            if (next == null || next >= here[2]) continue;
-            if (!segmentClear(prev, { x: nx, y: ny })) continue;
-            const score = (here[2] - next) * 6 + (ny - here[1]);
-            if (!pick || score > pick.score) pick = { nx, ny, next, score };
-          }
-          if (!pick) break;
-          path.push({ x: pick.nx, y: pick.ny });
-          x = pick.nx;
-          y = pick.ny;
-          here = [pick.nx, pick.ny, pick.next];
-        }
-      }
-      if (hits >= 3 && segmentClear({ x, y }, { x: restX, y: restY })) path.push({ x: restX, y: restY });
-      const end = path[path.length - 1];
-      const arrived = Math.abs(end.x - restX) < winner.mouth / 2 && end.y >= winner.y - 10;
-      return { path, hits, arrived };
-    }
-
-    const side = Math.sign(restX - layout.width / 2) || (openAway ? -1 : 1);
-    const reach = 80 + mood * 150;
-    const approach = openAway ? -side : side;
-    const base = clamp(restX - approach * reach + laneN * 0.45, 80, layout.width - 80);
-    const opening = Math.sign(restX - base) * (openAway ? -1 : 1) || 1;
-    let best = closeRun(bounceFrom(base, opening));
-    if (!best.arrived || best.hits < 4) {
-      best = null;
-      const fallbacks = [route[0].x, base - 90, base + 90, restX - side * 140];
-      for (const startX of fallbacks) {
-        const closed = closeRun(bounceFrom(startX, Math.sign(restX - startX) || 1));
-        if (!closed.arrived || closed.hits < 4) continue;
-        best = closed;
-        break;
-      }
-    }
-    const marks = best ? best.path : [];
-    const pegHits = best ? best.hits : 0;
-    const landed = !!best;
-
-    function straighten(points) {
-      if (points.length < 3) return points.slice();
-      const out = [points[0]];
-      let i = 0;
-      while (i < points.length - 1) {
-        let best = i + 1;
-        const ax = points[best].x - points[i].x;
-        const ay = points[best].y - points[i].y;
-        const alen = Math.hypot(ax, ay) || 1;
-        for (let j = i + 2; j < points.length; j += 1) {
-          if (!segmentClear(points[i], points[j])) break;
-          const bx = points[j].x - points[i].x;
-          const by = points[j].y - points[i].y;
-          const dot = (ax * bx + ay * by) / (alen * (Math.hypot(bx, by) || 1));
-          if (dot < 0.9) break;
-          best = j;
-        }
-        out.push(points[best]);
-        i = best;
-      }
-      return out;
-    }
-
-    const shots = [landed ? marks[0] : route[0]];
-    const source = landed ? marks : straighten(route);
-    for (let i = 1; i < source.length; i += 1) {
+    const shots = [marks[0]];
+    for (let i = 1; i < marks.length; i += 1) {
       const from = shots[shots.length - 1];
-      const to = source[i];
-      if (!landed && !segmentClear(from, to)) {
-        shots.push({ x: to.x, y: to.y });
-        continue;
-      }
+      const to = marks[i];
       const dist = Math.hypot(to.x - from.x, to.y - from.y);
       const n = Math.max(1, Math.round(dist / 6));
       for (let s = 1; s <= n; s += 1) {
@@ -1020,27 +743,57 @@
       }
     }
 
-    let rot = 0;
+    function eject(point) {
+      if (point.y > winner.y - 8) return;
+      for (const pocket of blockers) {
+        const left = pocket.x - pocket.w / 2;
+        const right = pocket.x + pocket.w / 2;
+        if (point.x <= left || point.x >= right || point.y <= pocket.y || point.y >= pocket.y + pocket.h) continue;
+        const side = sideOf.get(pocket.id) || (point.x <= pocket.x ? -1 : 1);
+        const target = side < 0 ? left - 2 : right + 2;
+        point.x += clamp(target - point.x, -12, 12);
+      }
+    }
+    for (let i = 1; i < shots.length; i += 1) {
+      const prev = shots[i - 1];
+      shots[i].x = prev.x + clamp(shots[i].x - prev.x, -12, 12);
+      eject(shots[i]);
+      shots[i].x = prev.x + clamp(shots[i].x - prev.x, -12, 12);
+    }
+    let tip = shots[shots.length - 1];
+    let guardHome = 0;
+    while (tip && guardHome < 40 && (Math.abs(tip.x - restX) > 2 || tip.y < restY - 2)) {
+      guardHome += 1;
+      tip = {
+        x: tip.x + clamp(restX - tip.x, -10, 10),
+        y: Math.min(restY, tip.y + 8),
+      };
+      eject(tip);
+      shots.push(tip);
+    }
+
+    let rot = (rng() - 0.5) * 8;
     let prevSign = 0;
     shots.forEach((point, index) => {
       const prev = shots[Math.max(0, index - 1)];
       const dx = point.x - prev.x;
       const sign = Math.abs(dx) > 0.4 ? Math.sign(dx) : 0;
       rot += dx * 0.16;
-      samples.push({ x: point.x, y: point.y, rot, vx: (sign || prevSign || 1) * 180, vy: 160 });
+      samples.push({ x: point.x, y: point.y, rot, vx: (sign || prevSign || 1) * 140, vy: 180 });
       if (point.peg) hits.push({ i: samples.length - 1, peg: point.peg });
       if (sign) prevSign = sign;
     });
 
     const last = samples[samples.length - 1];
     const settle = settleSamples(last.x, last.y, rot, rng);
-    for (const point of settle) point.y = Math.max(point.y, last.y - 2);
+    for (const point of settle) point.y = last.y;
     samples.push(...settle);
     const parked = samples[samples.length - 1];
-    const crossed = Math.abs(parked.x - winner.x) < winner.mouth / 2 && parked.y >= winner.y - 8;
+    const crossed = Math.abs(parked.x - winner.x) < winner.w / 2 - CFG.ballR
+      && parked.y > winner.y + CFG.ballR
+      && parked.y < winner.y + winner.h - 2;
     return { samples, hits, hops: hits.length, crossed };
   }
-
 
   function planDrop(layout, winnerId, seed, lane) {
     const winner = pocketAt(layout, winnerId);
@@ -1211,8 +964,9 @@
 
       function runBalls(specs) {
         const plans = specs.map((spec, index) => {
-          const lane = (index - (specs.length - 1) / 2) * 42;
-          return planDrop(layout, spec.winnerId, spec.seed || spec.winnerId || String(index), lane);
+          const lane = (index - (specs.length - 1) / 2) * 54;
+          const seed = `${spec.seed || spec.winnerId || 'ball'}-lane${index}`;
+          return planDrop(layout, spec.winnerId, seed, lane);
         });
         host.innerHTML = render(layout);
         const world = host.querySelector('.plinko-world');
@@ -1245,7 +999,7 @@
         });
         const positions = plans.map((plan) => ({ x: plan.samples[0].x, y: plan.samples[0].y, rot: plan.samples[0].rot || 0 }));
         const offsets = specs.map(() => ({ x: 0, y: 0 }));
-        const clocks = specs.map((_, index) => -index * 0.12);
+        const clocks = specs.map(((_, index) => -index * 0.12)); //caida de las pelotas en plinko
         const cursors = plans.map(() => 0);
         const tucked = specs.map(() => false);
         const histories = specs.map(() => []);
@@ -1296,25 +1050,22 @@
             deepest = Math.max(deepest, positions[i].y);
             falling += 1;
           }
-          seenY = Math.max(seenY, deepest);
-          if (!falling) {
-            for (let i = 0; i < pockets.length; i += 1) {
-              if (pockets[i]) seenY = Math.max(seenY, pockets[i].y + pockets[i].h * 0.45);
-            }
+          if (falling) seenY = Math.max(seenY, deepest);
+          else {
+            let parked = justSettled ? justSettled.y : 0;
+            for (let i = 0; i < positions.length; i += 1) parked = Math.max(parked, positions[i].y);
+            seenY = Math.max(seenY, parked);
           }
-          const camTarget = clamp(seenY - viewVirtual * 0.42, 0, Math.max(0, layout.height - viewVirtual));
+          const camTarget = clamp(seenY - viewVirtual * 0.48, 0, Math.max(0, layout.height - viewVirtual));
           const step = delta || 0.016;
           if (camTarget > camY) {
-            const gap = camTarget - camY;
-            const want = Math.min(260, gap * 1.6);
-            camVel += (want - camVel) * Math.min(1, step * 2.2);
-            if (camVel < 0) camVel = 0;
+            camVel = 170;
             camY = Math.min(camTarget, camY + camVel * step);
           } else {
             camVel = 0;
           }
           const frame = { scale, offsetX, cam: camY };
-          if (!falling && camTarget - camY < 12) lockedView = frame;
+          if (!falling && camTarget - camY < 8) lockedView = frame;
           return frame;
         }
 
@@ -1328,6 +1079,7 @@
         }
 
         function finishMany() {
+          nodes.forEach((el) => el.classList.add('is-in'));
           plans.forEach((plan) => {
             const node = host.querySelector(`.plinko-pocket[data-id="${CSS.escape(String(plan.winnerId))}"]`);
             if (node) node.classList.add('is-win');
@@ -1362,9 +1114,19 @@
             offsets[i].y *= 0.94;
           }
           const maxStep = 7;
+          for (let i = 0; i < bases.length; i += 1) {
+            if (clocks[i] < 0 || bases[i].y < 58) {
+              offsets[i].x = 0;
+              offsets[i].y = 0;
+            }
+          }
           for (let pass = 0; pass < 3; pass += 1) {
             for (let i = 0; i < bases.length; i += 1) {
+              if (clocks[i] < 0 || bases[i].y < 58) continue;
+              if (pockets[i] && bases[i].y > pockets[i].y - 48) continue;
               for (let j = i + 1; j < bases.length; j += 1) {
+                if (clocks[j] < 0 || bases[j].y < 58) continue;
+                if (pockets[j] && bases[j].y > pockets[j].y - 48) continue;
                 let dx = bases[j].x + offsets[j].x - (bases[i].x + offsets[i].x);
                 let dy = bases[j].y + offsets[j].y - (bases[i].y + offsets[i].y);
                 let dist = Math.hypot(dx, dy);
@@ -1386,9 +1148,20 @@
             }
           }
           for (let i = 0; i < positions.length; i += 1) {
-            positions[i].x = clamp(bases[i].x + offsets[i].x, CFG.margin + radius, layout.width - CFG.margin - radius);
+            if (clocks[i] < 0) {
+              nodes[i].style.visibility = 'hidden';
+              trails[i].style.visibility = 'hidden';
+              positions[i].x = layout.width / 2;
+              positions[i].y = 10;
+              positions[i].rot = 0;
+              continue;
+            }
+            nodes[i].style.visibility = 'visible';
+            trails[i].style.visibility = 'visible';
+            const shove = pockets[i] && bases[i].y > pockets[i].y - 36 ? 0 : clamp(offsets[i].x, -8, 8);
+            positions[i].x = clamp(bases[i].x + shove, CFG.margin + radius, layout.width - CFG.margin - radius);
             positions[i].y = clamp(bases[i].y + offsets[i].y, radius, layout.height - radius);
-            for (const peg of layout.pegs) {
+            if (!(pockets[i] && positions[i].y > pockets[i].y - 8)) for (const peg of layout.pegs) {
               const dx = positions[i].x - peg.x;
               const dy = positions[i].y - peg.y;
               const min = radius + peg.r + 1;
@@ -1400,10 +1173,10 @@
             }
             positions[i].rot = bases[i].rot;
             const pocket = pockets[i];
-            if (!tucked[i] && pocket && Math.abs(positions[i].x - pocket.x) < pocket.w / 2 - 2 && positions[i].y > pocket.y + 4) {
+            if (!tucked[i] && pocket && Math.abs(positions[i].x - pocket.x) < pocket.w / 2 - 4 && positions[i].y > pocket.y + 4) {
               tucked[i] = true;
               justSettled = { x: positions[i].x, y: positions[i].y };
-              nodes[i].classList.add('is-behind');
+              nodes[i].classList.add('is-in');
               trails[i].classList.add('is-behind');
               const sign = host.querySelector(`.plinko-pocket[data-id="${CSS.escape(String(pocket.id))}"]`);
               if (sign) {
@@ -1471,11 +1244,11 @@
       let tucked = false;
       function tuckBehind(sample) {
         if (tucked || !winnerPocket) return;
-        const insideX = Math.abs(sample.x - winnerPocket.x) < winnerPocket.w / 2 - 2;
+        const insideX = Math.abs(sample.x - winnerPocket.x) < winnerPocket.w / 2 - 4;
         const intoSign = sample.y > winnerPocket.y + 4;
         if (!insideX || !intoSign) return;
         tucked = true;
-        ball.classList.add('is-behind');
+        ball.classList.add('is-in');
         if (trailBox) trailBox.classList.add('is-behind');
         const node = host.querySelector(`.plinko-pocket[data-id="${CSS.escape(String(winnerPocket.id))}"]`);
         if (node) node.classList.add('is-win');
@@ -1558,14 +1331,15 @@
         const node = host.querySelector(`.plinko-pocket[data-id="${CSS.escape(String(pocket.id))}"]`);
         if (node) node.classList.add('is-win');
         if (options.onArrive) options.onArrive(pocket);
+        const last = plan.samples[plan.samples.length - 1];
         const dest = needsCamera
-          ? clamp(pocket.y + pocket.h / 2 - viewVirtual * 0.42, 0, Math.max(0, layout.height - viewVirtual))
+          ? clamp(last.y - viewVirtual * 0.48, 0, Math.max(0, layout.height - viewVirtual))
           : 0;
         camState.y = cam;
         gsap.to(camState, {
           y: dest,
-          duration: needsCamera ? 0.9 : 0.35,
-          ease: 'power2.inOut',
+          duration: needsCamera ? 0.7 : 0.3,
+          ease: 'none',
           onUpdate: () => {
             if (stopped || (options.shouldAbort && options.shouldAbort())) {
               finish({ aborted: true, layout });
@@ -1612,10 +1386,7 @@
         fit();
         const follow = targetCam(sample.y);
         if (follow > cam) {
-          const gap = follow - cam;
-          const want = Math.min(260, gap * 1.6);
-          camVel += (want - camVel) * Math.min(1, delta * 2.2);
-          if (camVel < 0) camVel = 0;
+          camVel = 170;
           cam = Math.min(follow, cam + camVel * delta);
         } else {
           camVel = 0;
