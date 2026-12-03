@@ -57,19 +57,21 @@ function assessViability({ chooseCuota = false } = {}) {
     );
   }
 
-  const otros = areas.filter((a) => a.es_sistemas !== 1).length;
+  const live = areas.filter((a) => a.elegibles > 0);
+  const otros = live.filter((a) => a.es_sistemas !== 1).length;
   for (const a of areas) {
     if (a.elegibles === 0) {
-      errors.push(`Cada área necesita un ganador y ${a.nombre} no tiene colaboradores elegibles.`);
+      warnings.push(`${a.nombre} no tiene colaboradores elegibles; no participa en el sorteo.`);
     }
   }
 
   let cuota = null;
-  if (!sistemas) {
-    warnings.push('No se detectó área Sistemas de Información; la cuota no aplica.');
+  if (!sistemas || sistemasElegibles === 0) {
+    if (!sistemas) warnings.push('No se detectó área Sistemas de Información; la cuota no aplica.');
+    else warnings.push('Sistemas de Información no tiene elegibles; la cuota no aplica.');
     cuota = 0;
     if (unidades < otros) {
-      errors.push(`Hacen falta premios: se necesita al menos 1 unidad por área (${otros}).`);
+      errors.push(`Hacen falta premios: se necesita al menos 1 unidad por área con elegibles (${otros}).`);
     }
   } else if (sistemasElegibles < 2) {
     errors.push(
@@ -77,7 +79,7 @@ function assessViability({ chooseCuota = false } = {}) {
     );
   } else if (unidades < otros + 2) {
     errors.push(
-      `Hacen falta premios: se necesitan al menos ${otros + 2} unidades para un ganador por área y 2 de Sistemas de Información.`
+      `Hacen falta premios: se necesitan al menos ${otros + 2} unidades para un ganador por área con elegibles y 2 de Sistemas de Información.`
     );
   } else if (sistemasElegibles >= 3 && unidades >= otros + 3) {
     if (chooseCuota) {
@@ -129,7 +131,7 @@ function applyCuotaOnStart(eventId) {
     sistemasElegibles: assessment.sistemasElegibles,
     warnings: assessment.warnings,
     modelo:
-      'cada área tiene al menos un ganador; Sistemas de Información gana su cuota de 2 o 3 y no más; después, cada persona pesa según el tamaño de su dirección',
+      'cada colaborador elegible tiene la misma probabilidad de ganar; Sistemas de Información solo puede tener su cuota de 2 o 3 ganadores y no más',
   };
   db.prepare(
     `UPDATE eventos SET estado = 'en_curso', sistemas_cuota_objetivo = ?, sistemas_ganadores = 0,

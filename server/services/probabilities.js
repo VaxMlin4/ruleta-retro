@@ -5,7 +5,7 @@ const { assessViability } = require('./sistemasQuota');
 
 /**
  * Documenta probabilidades reales del modelo (prep).
- * No finge igualdad entre áreas.
+ * Cada elegible tiene la misma chance; Sistemas se tope a su cuota.
  */
 function computeProbabilities(cuotaHint) {
   const db = getDb();
@@ -21,27 +21,22 @@ function computeProbabilities(cuotaHint) {
   }));
 
   const areas = viability.areas.filter((a) => a.elegibles > 0);
-  // Approximate: if Sistemas has cuota, after many draws weight shifts; at start show current weights
-  // excluding Sistemas only if cuota already reached (prep: cuota not applied yet)
-  let pool = areas;
-  const cuota = cuotaHint ?? viability.cuota;
-  // At prep, Sistemas is included; note that cuota will cap later
-  const totalEleg = pool.reduce((s, a) => s + a.elegibles, 0);
-  const areaProbs = pool.map((a) => ({
+  const totalEleg = areas.reduce((s, a) => s + a.elegibles, 0);
+  const areaProbs = areas.map((a) => ({
     id: a.id,
     nombre: a.nombre,
     elegibles: a.elegibles,
     esSistemas: a.esSistemas,
     probabilidad: totalEleg ? a.elegibles / totalEleg : 0,
     nota: a.esSistemas
-      ? `Sujeta a cuota Sistemas de Información (${viability.cuotaRango}). No se favorece por ser chica.`
-      : 'Ponderada por nº de elegibles (áreas grandes tienen más peso).',
+      ? `Misma chance por persona; tope de cuota Sistemas (${viability.cuotaRango || cuotaHint}).`
+      : 'Misma chance por cada colaborador elegible.',
   }));
 
   return {
     modelo:
-      '1) Cada área tiene al menos un ganador. 2) Sistemas de Información gana 2 o 3 personas y no más. 3) Los premios que sobran pesan más para quien pertenece a una dirección con más gente. El premio sigue ponderado por unidades disponibles.',
-    aviso: 'Después de cubrir las áreas, una dirección pequeña tiene menos probabilidad. Sistemas de Información tiene cuota 2–3.',
+      'Cada colaborador elegible tiene la misma probabilidad de ganar. Sistemas de Información solo puede obtener su cuota de 2 o 3 ganadores y luego queda fuera. El tipo de premio se elige según unidades disponibles.',
+    aviso: 'No hay favoritismo por área o dirección. Sistemas de Información tiene cuota máxima 2–3.',
     cuotaSistemas: viability.cuotaRango,
     elegibles: viability.elegibles,
     unidades: viability.unidades,

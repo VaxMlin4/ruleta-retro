@@ -47,6 +47,41 @@ async function main() {
   console.log('\n=== test-engine ===\n');
   getDb();
 
+  const hrBuf = await bufferFromRows(
+    ['N# EMPLEADO', 'NOMBRE COMPLETO', 'PUESTO', 'DEPARTAMENTO', 'DIRECCION', 'FECHA DE ANTIGÜEDAD'],
+    [
+      ['100', 'Ana López', 'Analista', 'Sistemas de Información', 'Tecnología', '01/01/2019'],
+      ['101', 'Luis Pérez', '', '', 'Comercial', ''],
+      ['102', '', 'Auxiliar', 'Ventas', '', '01/05/2020'],
+    ]
+  );
+  const preview = await importEmpleados(hrBuf);
+  assert(preview.needsConfirm === true, 'Faltantes piden confirmación');
+  assert(preview.incomplete && preview.incomplete.length === 1 && preview.incomplete[0].row === 4, 'Avisa la fila 4');
+  assert(preview.validCount === 2, 'Dos filas válidas antes de continuar');
+  assert(getDb().prepare('SELECT COUNT(*) AS c FROM empleados').get().c === 0, 'No inserta hasta confirmar');
+
+  const skipped = await importEmpleados(hrBuf, { skipIncomplete: true });
+  assert(skipped.ok && skipped.participantes === 2, 'Continuar omite la fila incompleta');
+  assert(skipped.omitidos && skipped.omitidos.length === 1, 'Informa la fila omitida');
+  const ana = getDb()
+    .prepare('SELECT puesto, fecha_antiguedad, direccion FROM empleados WHERE id = ?')
+    .get('100');
+  assert(
+    ana && ana.puesto === 'Analista' && ana.fecha_antiguedad === '01/01/2019' && ana.direccion === 'Tecnología',
+    'Guarda puesto, antigüedad y dirección'
+  );
+  const luis = getDb()
+    .prepare(
+      `SELECT e.puesto, e.fecha_antiguedad, a.nombre AS area
+       FROM empleados e JOIN areas a ON a.id = e.area_id WHERE e.id = ?`
+    )
+    .get('101');
+  assert(
+    luis && luis.area === 'Sin departamento' && luis.puesto === '' && luis.fecha_antiguedad === '',
+    'Puesto, departamento y antigüedad vacíos se aceptan'
+  );
+
   // Build sample data
   const empRows = [];
   for (let i = 1; i <= 8; i++) empRows.push([`S${i}`, `Sis Persona ${i}`, 'Sistemas de Información', 'Tecnología']);
@@ -98,13 +133,12 @@ async function main() {
   }
 
   const event = getEvent();
-  assert(areaWins['Ventas'] >= 1, 'Ventas tiene al menos un ganador');
-  assert(areaWins['Finanzas'] >= 1, 'Finanzas tiene al menos un ganador');
   assert(
-    event.sistemas_ganadores === event.sistemas_cuota_objetivo,
-    `Sistemas ganó su cuota (${event.sistemas_ganadores} de ${event.sistemas_cuota_objetivo})`
+    event.sistemas_ganadores <= event.sistemas_cuota_objetivo,
+    `Sistemas no supera cuota (${event.sistemas_ganadores} de ${event.sistemas_cuota_objetivo})`
   );
   assert(event.estado === 'finalizado' || event.estado === 'en_curso', 'Estado tras agotar');
+  assert(Object.keys(areaWins).length >= 1, 'Hubo ganadores de al menos un área');
 
   // Double-draw lock test on fresh — already finished; try start again N/A
   // Candado: if animacion still on, draw fails

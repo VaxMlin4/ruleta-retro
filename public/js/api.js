@@ -32,10 +32,12 @@ window.API = (() => {
     return `HTTP ${status}`;
   }
 
-  function importForm(file, replace) {
+  function importForm(file, opts) {
+    const flags = typeof opts === 'boolean' ? { replace: opts } : opts || {};
     const fd = new FormData();
     fd.append('file', file);
-    if (replace) fd.append('replace', '1');
+    if (flags.replace) fd.append('replace', '1');
+    if (flags.skipIncomplete) fd.append('skipIncomplete', '1');
     return fd;
   }
 
@@ -43,9 +45,9 @@ window.API = (() => {
     health: () => req('/api/health'),
     prepStatus: () => req('/api/prep/status'),
     importEmpleados: (file, opts = {}) =>
-      req('/api/prep/import/empleados', { method: 'POST', body: importForm(file, opts.replace) }),
+      req('/api/prep/import/empleados', { method: 'POST', body: importForm(file, opts) }),
     importPremios: (file, opts = {}) =>
-      req('/api/prep/import/premios', { method: 'POST', body: importForm(file, opts.replace) }),
+      req('/api/prep/import/premios', { method: 'POST', body: importForm(file, opts) }),
     viability: () => req('/api/prep/viability'),
     probabilities: () => req('/api/prep/probabilities'),
     reset: () =>

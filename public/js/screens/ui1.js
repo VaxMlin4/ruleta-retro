@@ -12,6 +12,7 @@ window.UI1 = {
       <div class="rainbow-arcs"></div>
       <div class="disco-ball"></div>
       <div class="disco-floor"></div>
+       <img class="gif-fondo" src="/fondo.gif" alt="fondo">
       <div class="sparkle" style="top:18%;left:28%"></div>
       <div class="sparkle" style="top:22%;right:32%;width:8px;height:8px"></div>
       <div class="sparkle" style="top:40%;left:18%;width:7px;height:7px"></div>
@@ -94,7 +95,8 @@ window.UI1 = {
               <button type="button" class="btn btn-primary" data-pick="empleados">Seleccionar archivo</button>
               <input type="file" accept=".xlsx,.xls" hidden data-file="empleados" />
             </div>
-            <p class="upload-meta">ID · Nombre · Área · Dirección</p>
+            <p class="upload-meta">Obligatorios: ID · Nombre · Dirección</p>
+            <p class="upload-meta">También: N° empleado · Nombre completo · Puesto · Departamento · Antigüedad</p>
             <p class="upload-status" data-status="empleados"></p>
             <p style="text-align:center;margin-top:0.4rem"><a class="btn-link" href="/templates/participantes.xlsx">Descargar plantilla</a></p>
           </div>
@@ -162,20 +164,47 @@ window.UI1 = {
           replace = true;
         }
         status.textContent = 'Validando…';
-        const res =
+        let res =
           kind === 'empleados'
             ? await API.importEmpleados(file, { replace })
             : await API.importPremios(file, { replace });
+        if (kind === 'empleados' && res.needsConfirm) {
+          const lines = (res.incomplete || [])
+            .map((item) => `Fila ${item.row}: falta ${item.missing.join(', ')}`)
+            .join('\n');
+          const seguir = await app.confirm({
+            title: 'Faltan datos',
+            body:
+              `Estas filas del Excel no tienen ID, Nombre o Dirección:\n\n${lines}\n\n` +
+              `Si continúas, esas personas no se tomarán en cuenta. Se cargarían ${res.validCount} participantes.`,
+            okText: 'Continuar sin ellas',
+            cancelText: 'Cancelar',
+          });
+          if (!seguir) {
+            status.classList.add('err');
+            status.textContent = `No se cargó el archivo. Faltan datos en las filas ${(res.incomplete || [])
+              .map((item) => item.row)
+              .join(', ')}.`;
+            return;
+          }
+          status.className = 'upload-status';
+          status.textContent = 'Cargando sin esas filas…';
+          res = await API.importEmpleados(file, { replace, skipIncomplete: true });
+        }
         if (!res.ok) {
           status.classList.add('err');
           status.textContent = formatImportErrors(res);
           return;
         }
         status.classList.add('ok');
-        status.textContent =
-          kind === 'empleados'
-            ? `${res.participantes} participantes · ${res.areas} áreas`
-            : `${res.premios} premios · ${res.unidadesPremios} unidades`;
+        if (kind === 'empleados') {
+          const filas = (res.omitidos || []).map((item) => item.row);
+          status.textContent = filas.length
+            ? `${res.participantes} participantes · ${res.areas} áreas. No se tomaron en cuenta las filas ${filas.join(', ')}.`
+            : `${res.participantes} participantes · ${res.areas} áreas`;
+        } else {
+          status.textContent = `${res.premios} premios · ${res.unidadesPremios} unidades`;
+        }
         const st = await API.prepStatus();
         app.state.prep = st;
         if (st.imports.participantesOk && st.imports.premiosOk) {
@@ -230,6 +259,7 @@ window.UI1 = {
           <div class="glow-card stat-card"><div class="num" data-count="${st.imports.areas}">0</div><div class="label">Áreas</div></div>
           <div class="glow-card stat-card"><div class="num" data-count="${st.imports.unidadesPremios}">0</div><div class="label">Premios</div></div>
         </div>
+        ${omitidosNote(st)}
         ${ok ? '' : `<div class="viability-pill bad">${(v && v.errors && v.errors[0]) || 'No viable'}</div>`}
         <button type="button" class="btn btn-primary lg" id="btn-start" ${ok ? '' : 'disabled'}>¡Comenzar el sorteo!</button>
         <div class="summary-links">
@@ -240,6 +270,13 @@ window.UI1 = {
       content.querySelector('#btn-change').onclick = () => renderB();
       animateCounters();
       gsap.from(content.querySelectorAll('.stat-card'), { y: 20, opacity: 0, stagger: 0.12, duration: 0.55 });
+    }
+
+    function omitidosNote(st) {
+      const omitidos = (st.imports && st.imports.omitidos) || [];
+      if (!omitidos.length) return '';
+      const filas = omitidos.map((item) => item.row).join(', ');
+      return `<p class="import-note"></p>`;
     }
 
     function animateCounters() {

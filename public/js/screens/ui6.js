@@ -12,6 +12,7 @@ window.UI6 = {
       <div class="rainbow-arcs"></div>
       <div class="disco-ball"></div>
       <div class="disco-floor"></div>
+      <img class="gif-fondo" src="/fondo.gif" alt="fondo">
       <div class="screen-content" id="ui6-content">
         <div class="celeb-row" id="ui6-cards"></div>
         <p class="celeb-next" id="ui6-next" hidden>El siguiente premio comienza solo.</p>
@@ -75,7 +76,7 @@ window.UI6 = {
       next.textContent = last
         ? 'En un momento pasamos a la gran final.'
         : 'El siguiente premio comienza solo.';
-      btn.textContent = marathon ? (last ? 'Ver gran final' : 'Siguiente ahora') : 'Continuar';
+      btn.textContent = marathon ? (last ? 'Ver ganadores' : 'Siguiente ahora') : 'Continuar';
       meter.classList.remove('is-run');
       if (!marathon) return;
       meter.style.setProperty('--celeb-wait', `${hold}ms`);

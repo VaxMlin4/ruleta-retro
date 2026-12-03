@@ -20,6 +20,38 @@ function isSistemasArea(name) {
   );
 }
 
+function missingRequired(row) {
+  const missing = [];
+  if (!row.id) missing.push('ID');
+  if (!row.nombre) missing.push('Nombre');
+  if (!row.direccion) missing.push('Dirección');
+  return missing;
+}
+
+function isBlankParticipant(row) {
+  return !row.id && !row.nombre && !row.area && !row.direccion && !row.puesto && !row.fecha;
+}
+
+/** Separa filas completas de las que no traen ID, Nombre o Dirección. */
+function splitEmpleados(rows) {
+  const incomplete = [];
+  const complete = [];
+  for (const row of rows) {
+    if (isBlankParticipant(row)) continue;
+    const missing = missingRequired(row);
+    if (missing.length) {
+      incomplete.push({
+        row: row.rowNumber,
+        missing,
+        message: `Falta ${missing.join(', ')}.`,
+      });
+    } else {
+      complete.push(row);
+    }
+  }
+  return { incomplete, complete };
+}
+
 function validateEmpleados(rows) {
   const errors = [];
   const ids = new Set();
@@ -32,7 +64,6 @@ function validateEmpleados(rows) {
   for (const r of rows) {
     if (!r.id) errors.push({ row: r.rowNumber, message: 'ID vacío.' });
     if (!r.nombre) errors.push({ row: r.rowNumber, message: 'Nombre vacío.' });
-    if (!r.area) errors.push({ row: r.rowNumber, message: 'Área vacía.' });
     if (!r.direccion) errors.push({ row: r.rowNumber, message: 'Dirección vacía.' });
     if (r.id) {
       if (ids.has(r.id)) errors.push({ row: r.rowNumber, message: `ID duplicado: ${r.id}` });
@@ -73,6 +104,7 @@ function validatePremios(rows) {
 module.exports = {
   normalizeAreaName,
   isSistemasArea,
+  splitEmpleados,
   validateEmpleados,
   validatePremios,
 };

@@ -167,3 +167,158 @@ window.DiscoBall = {
     ctx.restore();
   },
 };
+
+window.DiscoFloor = {
+  _floors: [],
+  _timer: null,
+  _tones: ['gold', 'orange', 'magenta', 'cream', 'plum'],
+  // Cabezas móviles fuera del piso (porcentaje del escenario)
+  _rigs: [
+    { x: -0.04, y: 0.06 },
+    { x: 0.18, y: -0.05 },
+    { x: 0.5, y: -0.08 },
+    { x: 0.82, y: -0.05 },
+    { x: 1.04, y: 0.06 },
+    { x: -0.02, y: 0.28 },
+    { x: 1.02, y: 0.28 },
+  ],
+
+  mount(root) {
+    root.querySelectorAll('.disco-floor').forEach((host) => {
+      if (host.dataset.tiles === '1') return;
+      host.dataset.tiles = '1';
+      const cols = 14;
+      const rows = 7;
+      const stage = host.closest('.screen') || host.parentElement;
+      let beamsHost = stage.querySelector(':scope > .stage-beams');
+      if (!beamsHost) {
+        beamsHost = document.createElement('div');
+        beamsHost.className = 'stage-beams';
+        for (let i = 0; i < 8; i += 1) {
+          const beam = document.createElement('span');
+          beam.className = 'stage-beam';
+          beamsHost.appendChild(beam);
+        }
+        stage.appendChild(beamsHost);
+      }
+      const grid = document.createElement('div');
+      grid.className = 'disco-floor-grid';
+      const tiles = [];
+      for (let i = 0; i < cols * rows; i += 1) {
+        const tile = document.createElement('i');
+        tile.className = 'floor-tile';
+        grid.appendChild(tile);
+        tiles.push(tile);
+      }
+      host.appendChild(grid);
+      this._floors.push({
+        host,
+        stage,
+        tiles,
+        beams: [...beamsHost.children],
+      });
+    });
+    if (!this._timer) {
+      this._timer = window.setInterval(() => this._pulse(), 220);
+      this._pulse();
+    }
+  },
+
+  _castFromOutside(floor, tile, tone) {
+    const beam = floor.beams.find((node) => !node.classList.contains('is-on'));
+    if (!beam || !tile || !floor.stage) return;
+    const stageBox = floor.stage.getBoundingClientRect();
+    const tileBox = tile.getBoundingClientRect();
+    if (!stageBox.width || !tileBox.width) return;
+
+    const targetX = tileBox.left + tileBox.width / 2 - stageBox.left;
+    const targetY = tileBox.top + tileBox.height / 2 - stageBox.top;
+    const rig = this._rigs[Math.floor(Math.random() * this._rigs.length)];
+    const originX = rig.x * stageBox.width;
+    const originY = rig.y * stageBox.height;
+    const dx = targetX - originX;
+    const dy = targetY - originY;
+    // Cortar un poco antes del piso para no cruzar las losas/recuadros
+    const length = Math.max(160, Math.hypot(dx, dy) * 0.88);
+    const angle = (Math.atan2(dy, dx) * 180) / Math.PI - 90;
+    const drift = (Math.random() * 5 - 2.5);
+
+    beam.style.width = `${96 + Math.floor(Math.random() * 56)}px`;
+    beam.style.height = `${length.toFixed(1)}px`;
+    beam.style.setProperty('--beam-x', `${originX.toFixed(1)}px`);
+    beam.style.setProperty('--beam-y', `${originY.toFixed(1)}px`);
+    beam.style.setProperty('--beam-angle', `${angle.toFixed(2)}deg`);
+    beam.style.setProperty('--beam-drift', `${drift.toFixed(2)}deg`);
+    beam.dataset.tone = tone;
+    beam.classList.remove('is-on');
+    void beam.offsetWidth;
+    beam.classList.add('is-on');
+    window.setTimeout(() => {
+      beam.classList.remove('is-on');
+      beam.removeAttribute('data-tone');
+    }, 1250);
+  },
+
+  _pulse() {
+    const tones = this._tones;
+    this._floors.forEach((floor) => {
+      if (!floor.host.isConnected || !floor.host.offsetParent) return;
+      const count = 4 + Math.floor(Math.random() * 6);
+      for (let n = 0; n < count; n += 1) {
+        const tile = floor.tiles[Math.floor(Math.random() * floor.tiles.length)];
+        if (!tile || tile.classList.contains('is-lit')) continue;
+        const tone = tones[Math.floor(Math.random() * tones.length)];
+        tile.dataset.tone = tone;
+        tile.classList.add('is-lit');
+        if (Math.random() < 0.7) this._castFromOutside(floor, tile, tone);
+        const hold = 280 + Math.floor(Math.random() * 700);
+        window.setTimeout(() => {
+          tile.classList.remove('is-lit');
+          tile.removeAttribute('data-tone');
+        }, hold);
+      }
+    });
+  },
+};
+
+window.DiscoDancers = {
+  _sparkles(n = 7) {
+    let html = '';
+    for (let i = 0; i < n; i += 1) {
+      html += `<span class="dancer-spark" style="--i:${i}"></span>`;
+    }
+    return `<div class="dancer-sparks">${html}</div>`;
+  },
+
+  _figure(cls, src) {
+    return `
+      <div class="disco-dancer-unit ${cls}">
+        ${this._sparkles(8)}
+        <img class="disco-dancer" src="${src}" alt="">
+      </div>`;
+  },
+
+  mount(root) {
+    root.querySelectorAll('.screen').forEach((screen) => {
+      if (screen.dataset.dancers === '1') return;
+      if (!screen.querySelector('.disco-floor')) return;
+      screen.dataset.dancers = '1';
+      const wrap = document.createElement('div');
+      wrap.className = 'disco-dancers';
+      wrap.setAttribute('aria-hidden', 'true');
+      const a = '/assets/disco-dancer-a.png';
+      const b = '/assets/disco-dancer-b.png';
+      wrap.innerHTML = [
+        this._figure('pos-far-left', a),
+        this._figure('pos-left', b),
+        this._figure('pos-mid-left', a),
+        this._figure('pos-mid-right', b),
+        this._figure('pos-right', a),
+        this._figure('pos-far-right', b),
+      ].join('');
+      const floor = screen.querySelector('.disco-floor');
+      if (floor && floor.nextSibling) screen.insertBefore(wrap, floor.nextSibling);
+      else screen.appendChild(wrap);
+    });
+  },
+};

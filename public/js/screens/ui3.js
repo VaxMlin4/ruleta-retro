@@ -12,6 +12,7 @@ window.UI3 = {
       <div class="rainbow-arcs"></div>
       <div class="disco-ball"></div>
       <div class="disco-floor"></div>
+       <img class="gif-fondo" src="/fondo.gif" alt="fondo">
       <div class="ruleta-stage">
         <p class="eyebrow">El gran sorteo</p>
         <h1 class="brand-title" style="font-size:clamp(1.25rem,2.8vw,2rem)">Disco y Destino <span class="retro" style="display:inline;font-size:0.7em">70's</span></h1>

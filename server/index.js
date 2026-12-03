@@ -4,6 +4,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const express = require('express');
 const { getDb } = require('./db');
+const keepAwake = require('./services/keepAwake');
 
 function openBrowser(url) {
   if (process.execArgv.includes('--watch')) return;
@@ -42,5 +43,6 @@ const url = `http://localhost:${PORT}`;
 
 app.listen(PORT, HOST, () => {
   console.log(`Disco y Destino 70's → ${url}`);
+  keepAwake.syncFromEvent();
   openBrowser(url);
 });

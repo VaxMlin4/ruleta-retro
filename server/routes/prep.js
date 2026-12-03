@@ -49,7 +49,10 @@ router.post('/import/empleados', upload.single('file'), async (req, res) => {
     if (!req.file) {
       return res.status(400).json({ ok: false, message: 'Falta archivo.', errors: [{ message: 'Falta archivo.' }] });
     }
-    const result = await importEmpleados(req.file.buffer, { replace: isReplace(req) });
+    const result = await importEmpleados(req.file.buffer, {
+      replace: isFlag(req, 'replace'),
+      skipIncomplete: isFlag(req, 'skipIncomplete'),
+    });
     sendImportResult(res, result);
   } catch (e) {
     res.status(500).json({ ok: false, message: e.message, errors: [{ message: e.message }] });
@@ -61,7 +64,7 @@ router.post('/import/premios', upload.single('file'), async (req, res) => {
     if (!req.file) {
       return res.status(400).json({ ok: false, message: 'Falta archivo.', errors: [{ message: 'Falta archivo.' }] });
     }
-    const result = await importPremios(req.file.buffer, { replace: isReplace(req) });
+    const result = await importPremios(req.file.buffer, { replace: isFlag(req, 'replace') });
     sendImportResult(res, result);
   } catch (e) {
     res.status(500).json({ ok: false, message: e.message, errors: [{ message: e.message }] });
@@ -90,21 +93,28 @@ router.post('/reset', (req, res) => {
     db.prepare('DELETE FROM empleados').run();
     db.prepare('DELETE FROM premios').run();
     db.prepare('DELETE FROM areas').run();
+    db.prepare("DELETE FROM meta WHERE clave = 'import_omitidos'").run();
     db.prepare(
       `UPDATE eventos SET estado='borrador', reglas_json='{}', sistemas_cuota_objetivo=NULL,
        sistemas_ganadores=0, sorteo_en_curso=0, animacion_en_curso=0, sorteo_actual_id=NULL,
        iniciado_en=NULL, finalizado_en=NULL WHERE id=?`
     ).run(getActiveEventId());
   });
+  try {
+    require('../services/keepAwake').stop('reset');
+  } catch (_) {
+    /* */
+  }
   res.json({ ok: true });
 });
 
-function isReplace(req) {
-  const flag = req.body && req.body.replace;
+function isFlag(req, name) {
+  const flag = req.body && req.body[name];
   return flag === '1' || flag === 'true' || flag === true;
 }
 
 function sendImportResult(res, result) {
+  if (result.needsConfirm) return res.status(200).json(result);
   const status = result.ok ? 200 : 400;
   if (!result.ok && !result.message && Array.isArray(result.errors)) {
     result.message = result.errors

@@ -1,4 +1,4 @@
-/* global API, gsap, UI1, UI2, UI3, UI4, UI5, UI6, UI7, DiscoBall */
+/* global API, gsap, UI1, UI2, UI3, UI4, UI5, UI6, UI7, DiscoBall, DiscoFloor, DiscoDancers */
 (() => {
   const state = {
     screen: 'ui1',
@@ -18,6 +18,40 @@
 
   const appEl = document.getElementById('app');
   const screens = {};
+  let wakeLock = null;
+
+  async function requestWakeLock() {
+    if (!('wakeLock' in navigator)) return;
+    try {
+      if (wakeLock) return;
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => {
+        wakeLock = null;
+      });
+    } catch (_) {
+      /* permiso / pestaña en segundo plano */
+    }
+  }
+
+  async function releaseWakeLock() {
+    try {
+      if (wakeLock) await wakeLock.release();
+    } catch (_) {
+      /* */
+    }
+    wakeLock = null;
+  }
+
+  function syncWakeLockFromEvent(event) {
+    if (event && event.estado === 'en_curso') requestWakeLock();
+    else releaseWakeLock();
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.snapshot?.event?.estado === 'en_curso') {
+      requestWakeLock();
+    }
+  });
 
   function mount() {
     screens.ui1 = UI1.create(appEl, api);
@@ -28,6 +62,8 @@
     screens.ui6 = UI6.create(appEl, api);
     screens.ui7 = UI7.create(appEl, api);
     if (window.DiscoBall) DiscoBall.mount(appEl);
+    if (window.DiscoFloor) DiscoFloor.mount(appEl);
+    if (window.DiscoDancers) DiscoDancers.mount(appEl);
     wireChrome();
     boot();
   }
@@ -217,6 +253,7 @@
 
   async function refreshSnapshot() {
     state.snapshot = await API.snapshot();
+    syncWakeLockFromEvent(state.snapshot && state.snapshot.event);
     return state.snapshot;
   }
 
@@ -235,6 +272,7 @@
       }
       if (ev.estado === 'en_curso') {
         await refreshSnapshot();
+        syncWakeLockFromEvent(ev);
         if (ev.animacionEnCurso && (state.snapshot.lote || []).length) {
           state.currentLote = state.snapshot.lote;
           state.currentSorteo = state.snapshot.lote[0];

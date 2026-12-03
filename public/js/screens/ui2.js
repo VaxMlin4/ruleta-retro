@@ -12,6 +12,7 @@ window.UI2 = {
       <div class="rainbow-arcs"></div>
       <div class="disco-ball"></div>
       <div class="disco-floor"></div>
+       <img class="gif-fondo" src="/fondo.gif" alt="fondo">
       <div class="escenario-layout" id="ui2-layout">
         <aside class="glow-card side-panel" id="ui2-left">
           <h3>Participantes</h3>

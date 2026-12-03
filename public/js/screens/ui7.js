@@ -10,6 +10,7 @@ window.UI7 = {
       <div class="rainbow-arcs"></div>
       <div class="disco-ball"></div>
       <div class="disco-floor"></div>
+      <img class="gif-fondo" src="/fondo.gif" alt="fondo">
       <div class="screen-content">
         <p class="eyebrow">El gran sorteo</p>
         <h1 class="brand-title" style="font-size:clamp(1.8rem,4vw,3rem)">GRAN FINAL</h1>
@@ -37,7 +38,7 @@ window.UI7 = {
           </div>
         </div>
         <div class="final-actions">
-          <button type="button" class="btn btn-primary" id="ui7-export">⬇ Exportar Excel</button>
+          <button type="button" class="btn btn-primary" id="ui7-export">⬇ Descargar Excel</button>
           <button type="button" class="btn btn-ghost" id="ui7-reset">Reiniciar evento</button>
         </div>
       </div>

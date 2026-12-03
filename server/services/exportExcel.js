@@ -8,8 +8,8 @@ async function buildWinnersWorkbook() {
   const eventId = getActiveEventId();
   const rows = db
     .prepare(
-      `SELECT s.secuencia, s.creado_en, e.id AS empleado_id, e.nombre AS empleado,
-              a.nombre AS area, e.direccion AS direccion, p.id AS premio_id, p.nombre AS premio
+      `SELECT p.id AS premio_id, p.nombre AS premio, e.nombre AS empleado,
+              s.secuencia, e.id AS empleado_id, a.nombre AS area, e.direccion AS direccion
        FROM sorteos s
        JOIN empleados e ON e.id = s.empleado_id
        JOIN areas a ON a.id = s.area_id
@@ -23,14 +23,13 @@ async function buildWinnersWorkbook() {
   wb.creator = 'Disco y Destino 70\'s';
   const ws = wb.addWorksheet('Ganadores');
   ws.columns = [
-    { header: 'Secuencia', key: 'secuencia', width: 12 },
-    { header: 'Fecha', key: 'creado_en', width: 24 },
-    { header: 'ID Colaborador', key: 'empleado_id', width: 16 },
+    { header: 'ID del premio', key: 'premio_id', width: 14 },
+    { header: 'Premio', key: 'premio', width: 28 },
     { header: 'Colaborador', key: 'empleado', width: 32 },
+    { header: 'Secuencia', key: 'secuencia', width: 12 },
+    { header: 'ID Colaborador', key: 'empleado_id', width: 16 },
     { header: 'Área', key: 'area', width: 20 },
     { header: 'Dirección', key: 'direccion', width: 22 },
-    { header: 'ID Premio', key: 'premio_id', width: 14 },
-    { header: 'Premio', key: 'premio', width: 28 },
   ];
   for (const r of rows) ws.addRow(r);
 

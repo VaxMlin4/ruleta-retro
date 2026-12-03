@@ -5,6 +5,7 @@ const { getDb, getActiveEventId, getEvent } = require('../db');
 const { assessViability, applyCuotaOnStart, canDrawNow } = require('../services/sistemasQuota');
 const { getSorteoById, readCurrentLote } = require('../services/drawEngine');
 const { computeProbabilities } = require('../services/probabilities');
+const keepAwake = require('../services/keepAwake');
 
 const router = express.Router();
 
@@ -69,6 +70,7 @@ router.post('/start', (req, res) => {
   const event = getEvent();
   if (!event) return res.status(400).json({ ok: false, message: 'Sin evento.' });
   if (event.estado === 'en_curso') {
+    keepAwake.start('ya en_curso');
     return res.json({ ok: true, alreadyStarted: true, event: serializeEvent(event) });
   }
   if (event.estado === 'finalizado') {
@@ -90,6 +92,7 @@ router.post('/start', (req, res) => {
     return res.status(400).json({ ok: false, errors: result.errors, viability: result.assessment });
   }
 
+  keepAwake.start('inicio evento');
   const probs = computeProbabilities(result.cuota);
   res.json({
     ok: true,
@@ -106,6 +109,7 @@ router.post('/finalize', (_req, res) => {
   db.prepare(
     `UPDATE eventos SET estado='finalizado', finalizado_en=?, animacion_en_curso=0, sorteo_en_curso=0 WHERE id=?`
   ).run(new Date().toISOString(), eventId);
+  keepAwake.stop('finalizar evento');
   res.json({ ok: true, event: serializeEvent(getEvent()) });
 });
 

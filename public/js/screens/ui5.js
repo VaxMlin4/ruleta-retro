@@ -11,6 +11,7 @@ window.UI5 = {
       <div class="spotlight right"></div>
       <div class="disco-ball"></div>
       <div class="disco-floor"></div>
+       <img class="gif-fondo" src="/fondo.gif" alt="fondo">
       <div class="screen-content">
         <p class="eyebrow">El gran sorteo</p>
         <h1 class="brand-title" style="font-size:clamp(1.6rem,3.5vw,2.4rem)">¿QUIÉN GANA?</h1>

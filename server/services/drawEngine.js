@@ -45,7 +45,7 @@ function loadPools(event) {
       return (event.sistemas_ganadores || 0) < event.sistemas_cuota_objetivo;
     });
   }
-  if (!eligibleAreas.length) throw new Error('No hay áreas elegibles (cuota Sistemas de Información u otras).');
+  if (!eligibleAreas.length) throw new Error('No hay áreas elegibles.');
 
   return { premios, areas: eligibleAreas };
 }
@@ -90,6 +90,25 @@ function directionSizes() {
   return sizes;
 }
 
+
+function directionWinCounts(eventId) {
+  const rows = getDb()
+    .prepare(
+      `SELECT e.direccion, a.nombre AS area_nombre
+       FROM sorteos s
+       JOIN empleados e ON e.id = s.empleado_id
+       JOIN areas a ON a.id = s.area_id
+       WHERE s.evento_id = ?`
+    )
+    .all(eventId);
+  const wins = new Map();
+  rows.forEach((row) => {
+    const key = directionKey(row.direccion, row.area_nombre);
+    wins.set(key, (wins.get(key) || 0) + 1);
+  });
+  return wins;
+}
+
 function eligiblePeople(areaIds) {
   if (!areaIds.length) return [];
   const marks = areaIds.map(() => '?').join(',');
@@ -116,34 +135,22 @@ function areasStillOwed(event) {
 function pickPrizeAreaEmployeePreview(event, options = {}) {
   const exclude = new Set(options.excludeAreaIds || []);
   const loaded = loadPools(event);
+
   const available = loaded.areas.filter((area) => !exclude.has(area.id));
   if (!available.length) {
     if (options.requireDistinctArea) return null;
-    throw new Error('No hay áreas elegibles (cuota Sistemas de Información u otras).');
+    throw new Error('No hay áreas elegibles.');
   }
 
-  const owedIds = new Set(areasStillOwed(event).map((area) => area.id));
-  const pending = available.filter((area) => owedIds.has(area.id));
   const premio = weightedPick(loaded.premios, (p) => p.cantidad_disponible);
-  if (owedIds.size) {
-    if (!pending.length) {
-      if (options.requireDistinctArea) return null;
-      throw new Error('Aún hay áreas sin su ganador y no se pueden sortear ahora.');
-    }
-    const area = uniformPick(pending);
-    const people = eligiblePeople([area.id]);
-    if (!people.length) throw new Error('No hay colaboradores elegibles en el área pendiente.');
-    const empleado = uniformPick(people);
-    return { premio, area, empleado };
-  }
-
   const people = eligiblePeople(available.map((area) => area.id));
   if (!people.length) {
     if (options.requireDistinctArea) return null;
     throw new Error('No hay colaboradores elegibles.');
   }
-  const sizes = directionSizes();
-  const empleado = weightedPick(people, (person) => sizes.get(directionKey(person.direccion, person.area_nombre)) || 1);
+
+  
+  const empleado = uniformPick(people);
   const area = available.find((item) => item.id === empleado.area_id) || {
     id: empleado.area_id,
     nombre: empleado.area_nombre,
@@ -337,6 +344,11 @@ function releaseAnimationLock() {
     db.prepare(
       `UPDATE eventos SET estado = 'finalizado', finalizado_en = ? WHERE id = ? AND estado = 'en_curso'`
     ).run(new Date().toISOString(), eventId);
+    try {
+      require('./keepAwake').stop('sin premios');
+    } catch (_) {
+      /* */
+    }
     return { finalized: true };
   }
   return { finalized: false };
@@ -376,4 +388,6 @@ module.exports = {
   BATCH_COLORS,
   weightedPick,
   uniformPick,
+  directionWinCounts,
+  directionSizes,
 };

@@ -88,6 +88,12 @@ function migrate(database) {
   if (!names.includes('direccion')) {
     database.exec('ALTER TABLE empleados ADD COLUMN direccion TEXT');
   }
+  if (!names.includes('puesto')) {
+    database.exec('ALTER TABLE empleados ADD COLUMN puesto TEXT');
+  }
+  if (!names.includes('fecha_antiguedad')) {
+    database.exec('ALTER TABLE empleados ADD COLUMN fecha_antiguedad TEXT');
+  }
 }
 
 function ensureDefaultEvent(database) {

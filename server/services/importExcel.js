@@ -3,7 +3,15 @@
 const ExcelJS = require('exceljs');
 const { v4: uuidv4 } = require('uuid');
 const { getDb, getActiveEventId, runTransaction } = require('../db');
-const { validateEmpleados, validatePremios, normalizeAreaName, isSistemasArea } = require('./validateImport');
+const {
+  validateEmpleados,
+  validatePremios,
+  splitEmpleados,
+  normalizeAreaName,
+  isSistemasArea,
+} = require('./validateImport');
+
+const AREA_VACIA = 'Sin departamento';
 
 async function readSheetRows(buffer) {
   const workbook = new ExcelJS.Workbook();
@@ -15,10 +23,7 @@ async function readSheetRows(buffer) {
   sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
     const values = [];
     row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-      let v = cell.value;
-      if (v && typeof v === 'object' && v.text) v = v.text;
-      if (v && typeof v === 'object' && v.result !== undefined) v = v.result;
-      values[colNumber - 1] = v == null ? '' : String(v).trim();
+      values[colNumber - 1] = cellToString(cell);
     });
     rows.push({ rowNumber, values });
   });
@@ -27,19 +32,63 @@ async function readSheetRows(buffer) {
   return { headers, rows: rows.slice(1) };
 }
 
+function normHeader(value) {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[#º°]+/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cellToString(cell) {
+  let v = cell.value;
+  if (v && typeof v === 'object' && !(v instanceof Date)) {
+    if (v.text) v = v.text;
+    else if (Array.isArray(v.richText)) v = v.richText.map((part) => part.text || '').join('');
+    else if (v.result !== undefined) v = v.result;
+  }
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    const text = typeof cell.text === 'string' ? cell.text.trim() : '';
+    if (text) return text;
+    const y = v.getUTCFullYear();
+    const m = String(v.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(v.getUTCDate()).padStart(2, '0');
+    return `${d}/${m}/${y}`;
+  }
+  return v == null ? '' : String(v).trim();
+}
+
 function headerIndex(headers, candidates) {
-  const norm = headers.map((h) =>
-    String(h || '')
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim()
-  );
-  for (const c of candidates) {
-    const i = norm.indexOf(c);
-    if (i >= 0) return i;
+  const wanted = new Set(candidates.map(normHeader));
+  for (let i = 0; i < headers.length; i++) {
+    if (wanted.has(normHeader(headers[i]))) return i;
   }
   return -1;
+}
+
+function flagOn(value) {
+  return value === true || value === '1' || value === 'true';
+}
+
+function saveOmitidos(db, incomplete) {
+  db.prepare(
+    `INSERT INTO meta (clave, valor) VALUES ('import_omitidos', ?)
+     ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor`
+  ).run(JSON.stringify(incomplete || []));
+}
+
+function readOmitidos(db) {
+  const row = db.prepare("SELECT valor FROM meta WHERE clave = 'import_omitidos'").get();
+  if (!row || !row.valor) return [];
+  try {
+    const parsed = JSON.parse(row.valor);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function rejectIfLocked(event, replace) {
@@ -69,22 +118,50 @@ function rejectIfLocked(event, replace) {
 }
 
 async function importEmpleados(buffer, options = {}) {
-  const replace = options.replace === true || options.replace === '1';
+  const replace = flagOn(options.replace);
+  const skipIncomplete = flagOn(options.skipIncomplete);
   const { headers, rows } = await readSheetRows(buffer);
-  const iId = headerIndex(headers, ['id', 'id empleado', 'id colaborador', 'empleado_id', 'colaborador_id', 'codigo']);
-  const iNombre = headerIndex(headers, ['nombre', 'name', 'empleado', 'colaborador', 'nombre completo']);
-  const iArea = headerIndex(headers, ['area', 'área', 'departamento', 'depto']);
+  const iId = headerIndex(headers, [
+    'id',
+    'id empleado',
+    'id colaborador',
+    'empleado id',
+    'colaborador id',
+    'codigo',
+    'n empleado',
+    'no empleado',
+    'num empleado',
+    'nro empleado',
+    'numero empleado',
+    'numero de empleado',
+    'nro de empleado',
+  ]);
+  const iNombre = headerIndex(headers, [
+    'nombre',
+    'nombre completo',
+    'name',
+    'empleado',
+    'colaborador',
+  ]);
+  const iArea = headerIndex(headers, ['area', 'departamento', 'depto']);
   const iDireccion = headerIndex(headers, ['direccion', 'direcciones']);
+  const iPuesto = headerIndex(headers, ['puesto', 'cargo', 'puesto de trabajo']);
+  const iFecha = headerIndex(headers, [
+    'fecha de antiguedad',
+    'antiguedad',
+    'fecha antiguedad',
+    'fecha de ingreso',
+  ]);
 
-  if (iId < 0 || iNombre < 0 || iArea < 0 || iDireccion < 0) {
+  if (iId < 0 || iNombre < 0 || iDireccion < 0) {
     return {
       ok: false,
       errors: [
         {
           row: 1,
           message:
-            'Encabezados requeridos: ID, Nombre, Área, Dirección. Encontrados: ' +
-            headers.join(', '),
+            'El Excel debe incluir ID (o N° empleado), Nombre (o Nombre completo) y Dirección. Encontrados: ' +
+            (headers.filter(Boolean).join(', ') || 'ninguno'),
         },
       ],
     };
@@ -92,13 +169,28 @@ async function importEmpleados(buffer, options = {}) {
 
   const parsed = rows.map((r) => ({
     rowNumber: r.rowNumber,
-    id: String(r.values[iId] || '').trim(),
-    nombre: String(r.values[iNombre] || '').trim(),
-    area: String(r.values[iArea] || '').trim(),
-    direccion: String(r.values[iDireccion] || '').trim(),
+    id: cellAt(r.values, iId),
+    nombre: cellAt(r.values, iNombre),
+    area: cellAt(r.values, iArea),
+    direccion: cellAt(r.values, iDireccion),
+    puesto: cellAt(r.values, iPuesto),
+    fecha: cellAt(r.values, iFecha),
   }));
 
-  const validation = validateEmpleados(parsed);
+  const { incomplete, complete } = splitEmpleados(parsed);
+  if (!complete.length) {
+    return {
+      ok: false,
+      errors: incomplete.length
+        ? incomplete.map((item) => ({ row: item.row, message: item.message }))
+        : [{ row: 0, message: 'El archivo de participantes está vacío.' }],
+      message: incomplete.length
+        ? 'Ninguna fila tiene ID, Nombre y Dirección. No se cargó a nadie.'
+        : 'El archivo de participantes está vacío.',
+    };
+  }
+
+  const validation = validateEmpleados(complete);
   if (!validation.ok) return validation;
 
   const db = getDb();
@@ -106,35 +198,53 @@ async function importEmpleados(buffer, options = {}) {
   const locked = rejectIfLocked(event, replace);
   if (locked) return locked;
 
-  runTransaction((db) => {
-    db.prepare('DELETE FROM sorteos').run();
-    db.prepare('DELETE FROM empleados').run();
-    db.prepare('DELETE FROM areas').run();
+  if (incomplete.length && !skipIncomplete) {
+    return {
+      ok: false,
+      needsConfirm: true,
+      incomplete,
+      validCount: complete.length,
+      message:
+        'Faltan ID, Nombre o Dirección en algunas filas. Si continúas, esas personas no se tomarán en cuenta.',
+    };
+  }
+
+  runTransaction((database) => {
+    database.prepare('DELETE FROM sorteos').run();
+    database.prepare('DELETE FROM empleados').run();
+    database.prepare('DELETE FROM areas').run();
 
     const areaMap = new Map();
-    for (const e of parsed) {
-      const key = normalizeAreaName(e.area);
+    for (const e of complete) {
+      const areaNombre = e.area.trim() || AREA_VACIA;
+      const key = normalizeAreaName(areaNombre);
       if (!areaMap.has(key)) {
         const areaId = uuidv4();
-        const nombre = e.area.trim();
-        const esSistemas = isSistemasArea(nombre) ? 1 : 0;
-        db.prepare('INSERT INTO areas (id, nombre, es_sistemas) VALUES (?, ?, ?)').run(
-          areaId,
-          nombre,
-          esSistemas
-        );
+        const esSistemas = isSistemasArea(areaNombre) ? 1 : 0;
+        database
+          .prepare('INSERT INTO areas (id, nombre, es_sistemas) VALUES (?, ?, ?)')
+          .run(areaId, areaNombre, esSistemas);
         areaMap.set(key, areaId);
       }
-      db.prepare(
-        'INSERT INTO empleados (id, nombre, area_id, direccion, elegible, atenuado) VALUES (?, ?, ?, ?, 1, 0)'
-      ).run(e.id, e.nombre, areaMap.get(key), e.direccion);
+      database
+        .prepare(
+          `INSERT INTO empleados (id, nombre, area_id, direccion, puesto, fecha_antiguedad, elegible, atenuado)
+           VALUES (?, ?, ?, ?, ?, ?, 1, 0)`
+        )
+        .run(e.id, e.nombre, areaMap.get(key), e.direccion, e.puesto, e.fecha);
     }
 
-    updateEventStateAfterImport(db);
+    saveOmitidos(database, incomplete);
+    updateEventStateAfterImport(database);
   });
 
   const counts = getImportCounts();
-  return { ok: true, ...counts, errors: [] };
+  return { ok: true, ...counts, errors: [], omitidos: incomplete };
+}
+
+function cellAt(values, index) {
+  if (index < 0) return '';
+  return String(values[index] || '').trim();
 }
 
 async function importPremios(buffer, options = {}) {
@@ -211,6 +321,7 @@ function getImportCounts() {
     areas: db.prepare('SELECT COUNT(*) AS c FROM areas').get().c,
     premios: db.prepare('SELECT COUNT(*) AS c FROM premios').get().c,
     unidadesPremios: db.prepare('SELECT COALESCE(SUM(cantidad_inicial),0) AS c FROM premios').get().c,
+    omitidos: readOmitidos(db),
   };
 }
 

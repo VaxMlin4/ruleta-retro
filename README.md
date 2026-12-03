@@ -26,7 +26,7 @@ PORT=3000 npm start
 
 En `templates/`:
 
-- `participantes.xlsx` — columnas: **ID · Nombre · Área · Dirección**
+- `participantes.xlsx` — obligatorios: **ID** (o N° empleado) · **Nombre** (o Nombre completo) · **Dirección**. Opcionales: Área/Departamento, Puesto, Fecha de antigüedad. Si falta un obligatorio, se puede continuar sin esas filas.
 - `premios.xlsx` — columnas: **ID · Artículo · Cantidad**
 
 También servidas en `/templates/...` con la app en marcha.
